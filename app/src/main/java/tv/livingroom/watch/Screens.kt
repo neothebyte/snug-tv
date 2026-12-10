@@ -88,8 +88,19 @@ import tv.livingroom.ui.Motion
 import tv.livingroom.ui.drawFocusGlow
 import tv.livingroom.ui.rememberBlurHashPainter
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredHeight
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 
-private val ContentStart = 20.dp + RailCollapsed + 24.dp
+private val ContentStart = SafeX
 
 @Composable
 fun WatchApp(vm: AppModel) {
@@ -127,7 +138,7 @@ fun WatchApp(vm: AppModel) {
     // No colour of its own: FullBackdrop already paints every pixel, and each extra full-screen
     // layer costs the TV box's graphics chip a whole screen of work every frame.
     Box(Modifier.fillMaxSize()) {
-        FullBackdrop(shot, strong = screen is Screen.Detail || screen is Screen.Series, hash = backdropMovie?.backdropHash)
+        FullBackdrop(shot, strong = screen is Screen.Detail || screen is Screen.Series || (screen == Screen.Home && vm.homeInRows), hash = backdropMovie?.backdropHash)
         if (screen is Screen.Login) {
             LoginScreen(vm)
             return@Box
@@ -135,7 +146,7 @@ fun WatchApp(vm: AppModel) {
         BackHandler(enabled = vm.canBack) { vm.back() }
         if (vm.driveMode && !vm.driveStatus.access) DriveAccessDialog(vm)
         var railFocused by remember { mutableStateOf(false) }
-        val scrim by animateDpAsState(if (railFocused) RailExpanded + 160.dp else 0.dp, label = "scrim")
+        val scrim by animateFloatAsState(if (railFocused) 1f else 0f, Motion.fade(), label = "scrim")
         Box(
             Modifier
                 .fillMaxSize()
@@ -157,13 +168,8 @@ fun WatchApp(vm: AppModel) {
                 Screen.Login -> Unit
             }
         }
-        if (scrim > 0.dp) {
-            Box(
-                Modifier
-                    .fillMaxHeight()
-                    .width(scrim)
-                    .background(Brush.horizontalGradient(listOf(Color(0xF007080C), Color(0xCC07080C), Color.Transparent)))
-            )
+        if (scrim > 0f) {
+            Box(Modifier.fillMaxSize().graphicsLayer { alpha = scrim }.background(Color(0x9E07080C)))
         }
         Rail(vm, onFocus = { railFocused = it })
         if (vm.message.isNotBlank() && screen !is Screen.Detail && screen !is Screen.Series) {
@@ -187,7 +193,10 @@ fun WatchApp(vm: AppModel) {
 @Composable
 private fun Rail(vm: AppModel, onFocus: (Boolean) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    val width by animateDpAsState(if (expanded) RailExpanded else RailCollapsed, label = "rail")
+    // Closed, the menu takes no room and draws nothing: a thin, invisible strip at the left edge
+    // that Left reaches from the content. Open, it is a dark panel over the page.
+    val width by animateDpAsState(if (expanded) RailExpanded else RailCollapsed, Motion.slide(), label = "rail")
+    val shown by animateFloatAsState(if (expanded) 1f else 0f, Motion.fade(), label = "railFade")
     val section = vm.section()
     val entries = listOfNotNull(
         Triple(Screen.Search, "Search", R.drawable.ic_search),
@@ -202,28 +211,32 @@ private fun Rail(vm: AppModel, onFocus: (Boolean) -> Unit) {
     val selectedIndex = entries.indexOfFirst { it.first == section }.coerceAtLeast(1)
     Column(
         Modifier
-            .padding(start = 20.dp, top = SafeY, bottom = SafeY)
+            .padding(start = if (expanded) 16.dp else 0.dp, top = 16.dp, bottom = 16.dp)
             .width(width)
             .fillMaxHeight()
+            .graphicsLayer { alpha = shown }
             .onFocusChanged {
                 expanded = it.hasFocus
                 onFocus(it.hasFocus)
             }
             .focusProperties { enter = { requesters[selectedIndex] } }
-            .focusGroup(),
-        verticalArrangement = Arrangement.Center
+            .focusGroup()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xEB181A21))
+            .border(1.dp, Line, RoundedCornerShape(24.dp))
+            .padding(horizontal = if (expanded) 10.dp else 0.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(
-            Modifier
-                .clip(RoundedCornerShape(28.dp))
-                .background(if (expanded) Color(0xE6181A21) else Color(0x80181A21))
-                .border(1.dp, Line, RoundedCornerShape(28.dp))
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            entries.forEachIndexed { index, (target, label, icon) ->
-                RailItem(label, icon, section == target, expanded, requesters[index]) { vm.go(target) }
-            }
+        if (expanded) {
+            Text(
+                if (vm.driveMode) "Snug · Drive" else "Snug",
+                style = TvType.kicker,
+                modifier = Modifier.padding(start = 12.dp, bottom = 14.dp)
+            )
+        }
+        entries.forEachIndexed { index, (target, label, icon) ->
+            if (target == Screen.Settings) Spacer(Modifier.weight(1f))
+            RailItem(label, icon, section == target, expanded, requesters[index]) { vm.go(target) }
         }
     }
 }
@@ -558,107 +571,131 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
     val restore = rememberRestore(vm)
     val playFocus = remember { FocusRequester() }
     DefaultFocus(vm, restore, playFocus)
+    // The big picture at the top pages through a few films: what you're watching, then new ones.
+    val pages = remember(feed) { heroPages(feed, hero) }
+    var page by remember(feed) { mutableIntStateOf(0) }
+    val current = pages.getOrElse(page) { hero }
+    var heroFocused by remember { mutableStateOf(restore == null || restore == "actions") }
     var focusedId by remember { mutableStateOf<String?>(null) }
-    var focusedShelf by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(focusedId) {
-        delay(240)
-        vm.featuredId = focusedId
-    }
-    val featured = vm.featured() ?: hero
-    Column(Modifier.fillMaxSize().padding(top = SafeY)) {
-        Column(Modifier.fillMaxWidth(0.62f).height(210.dp), verticalArrangement = Arrangement.Bottom) {
-            val kicker = when {
-                focusedShelf != null -> focusedShelf!!
-                feed.resumeFirst -> "Continue watching"
-                else -> "Recently added"
-            }
-            Kicker(kicker)
-            TitleArt(vm, featured, maxLines = 2)
-            if (featured.isEpisode) Text(featured.cardTitle, style = TvType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(8.dp))
-            MetaLine(featured, showEnds = featured.positionTicks > 0)
-            if (featured.overview.isNotBlank()) {
-                Text(
-                    featured.overview,
-                    style = TvType.body,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
+    LaunchedEffect(heroFocused, current.id, focusedId) {
+        vm.homeInRows = !heroFocused
+        if (heroFocused) {
+            vm.featuredId = current.id
+        } else {
+            delay(240)
+            vm.featuredId = focusedId
         }
-        val rowSpec = LocalBringIntoViewSpec.current
-        val headroom = with(LocalDensity.current) { 34.dp.toPx() }
-        val shelfSpec = remember(headroom) { ShelfTop(headroom) }
-        CompositionLocalProvider(LocalBringIntoViewSpec provides shelfSpec) {
-            LazyColumn(
-                state = vm.listState("home"),
-                contentPadding = PaddingValues(top = 14.dp, bottom = 48.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                item(key = "actions") {
-                    Row(
-                        Modifier.padding(bottom = 10.dp).focusRestorer().focusGroup(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        val resume = feed.resumeFirst && hero.positionTicks > 0
-                        val backToHero = {
-                            focusedId = null
-                            focusedShelf = null
+    }
+    // Moves on by itself every few seconds while it has focus and nobody presses anything.
+    LaunchedEffect(page, heroFocused, pages.size) {
+        if (!heroFocused || pages.size < 2) return@LaunchedEffect
+        delay(HERO_PAGE_MS)
+        page = (page + 1) % pages.size
+    }
+    val focusManager = LocalFocusManager.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val heroHeight = maxHeight * 0.76f
+        val height by animateDpAsState(if (heroFocused) heroHeight else 0.dp, Motion.slide(), label = "hero")
+        Column(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().height(height).clipToBounds()) {
+                Box(Modifier.fillMaxWidth().requiredHeight(heroHeight).align(Alignment.BottomStart)) {
+                    HeroInfo(
+                        vm,
+                        current,
+                        resume = current.positionTicks > 0,
+                        playFocus = playFocus,
+                        onFocus = { heroFocused = true },
+                        onNext = { if (pages.size > 1) page = (page + 1) % pages.size },
+                        play = play
+                    )
+                    if (pages.size > 1) {
+                        Row(
+                            Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            pages.indices.forEach { index ->
+                                Box(
+                                    Modifier
+                                        .height(5.dp)
+                                        .width(if (index == page) 18.dp else 5.dp)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(if (index == page) Cream else Faint)
+                                )
+                            }
                         }
-                        TvButton(
-                            if (resume) "Resume from ${ticksToClock(hero.positionTicks)}" else "Play",
-                            Modifier.width(if (resume) 200.dp else 120.dp),
-                            icon = R.drawable.ic_play,
-                            primary = true,
-                            focusRequester = playFocus,
-                            onFocus = backToHero
-                        ) { play(hero.id, false) }
-                        TvButton("Details", onFocus = backToHero) {
-                            vm.rememberFocus("actions")
-                            vm.openItem(hero)
-                        }
-                        TvButton("Surprise me", onFocus = backToHero) { vm.surprise(play) }
                     }
                 }
-                items(feed.shelves, key = { it.title }) { shelf ->
-                    Column {
-                        Text(
-                            if (shelf.genre != null) "${shelf.title}  ›" else shelf.title,
-                            style = TvType.title,
-                            modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
-                        )
-                        CompositionLocalProvider(LocalBringIntoViewSpec provides rowSpec) {
-                            LazyRow(
-                                state = vm.listState("home/row:${shelf.title}"),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                contentPadding = PaddingValues(start = 2.dp, end = 40.dp, top = 10.dp, bottom = 8.dp),
-                                modifier = Modifier.focusRestorer().focusGroup()
-                            ) {
-                                itemsIndexed(shelf.movies, key = { _, movie -> movie.id }) { index, movie ->
-                                    val key = "home/${shelf.title}/${movie.id}"
-                                    PosterCard(
-                                        movie,
-                                        vm.api.posterUrl(movie),
-                                        autoFocus = restore == key,
-                                        onFocus = {
+            }
+            val rowSpec = LocalBringIntoViewSpec.current
+            val headroom = with(LocalDensity.current) { 30.dp.toPx() }
+            val shelfSpec = remember(headroom) { ShelfTop(headroom) }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides shelfSpec) {
+                LazyColumn(
+                    state = vm.listState("home"),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 48.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // Up from the first row goes back to the big picture, even while it's folded away.
+                        .onKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionUp) return@onKeyEvent false
+                            if (focusManager.moveFocus(FocusDirection.Up)) return@onKeyEvent true
+                            runCatching { playFocus.requestFocus() }
+                            true
+                        }
+                ) {
+                    items(feed.shelves, key = { it.title }) { shelf ->
+                        val wide = shelf.title == "Continue watching"
+                        Column {
+                            Text(
+                                if (shelf.genre != null) "${shelf.title}  ›" else shelf.title,
+                                style = TvType.title,
+                                modifier = Modifier.padding(start = 2.dp, bottom = 2.dp)
+                            )
+                            CompositionLocalProvider(LocalBringIntoViewSpec provides rowSpec) {
+                                LazyRow(
+                                    state = vm.listState("home/row:${shelf.title}"),
+                                    horizontalArrangement = Arrangement.spacedBy(if (wide) 18.dp else 16.dp),
+                                    contentPadding = PaddingValues(start = 2.dp, end = 40.dp, top = 10.dp, bottom = 8.dp),
+                                    modifier = Modifier.focusRestorer().focusGroup()
+                                ) {
+                                    itemsIndexed(shelf.movies, key = { _, movie -> movie.id }) { index, movie ->
+                                        val key = "home/${shelf.title}/${movie.id}"
+                                        val onFocus: () -> Unit = {
+                                            heroFocused = false
                                             focusedId = movie.id
-                                            focusedShelf = shelf.title
                                             vm.hover(vm.screenFor(movie))
                                             vm.prefetchAround(shelf.movies, index, ahead = 5)
                                         }
-                                    ) {
-                                        vm.rememberFocus(key)
-                                        vm.openItem(movie)
+                                        val open: () -> Unit = {
+                                            vm.rememberFocus(key)
+                                            vm.openItem(movie)
+                                        }
+                                        if (wide) {
+                                            StillCard(
+                                                movie,
+                                                vm.api.backdropUrl(movie, 480) ?: vm.api.posterUrl(movie),
+                                                autoFocus = restore == key,
+                                                onFocus = onFocus,
+                                                onClick = open
+                                            )
+                                        } else {
+                                            PosterCard(
+                                                movie,
+                                                vm.api.posterUrl(movie),
+                                                autoFocus = restore == key,
+                                                onFocus = onFocus,
+                                                onClick = open
+                                            )
+                                        }
                                     }
-                                }
-                                if (shelf.genre != null) {
-                                    item(key = "more") {
-                                        TvButton("See all", Modifier.padding(top = 60.dp)) {
-                                            vm.rememberFocus("home/${shelf.title}/more")
-                                            vm.seedGenre(shelf.genre, shelf.movies)
-                                            vm.open(Screen.Genre(shelf.genre))
+                                    if (shelf.genre != null) {
+                                        item(key = "more") {
+                                            TvButton("See all", Modifier.padding(top = 60.dp), onFocus = { heroFocused = false }) {
+                                                vm.rememberFocus("home/${shelf.title}/more")
+                                                vm.seedGenre(shelf.genre, shelf.movies)
+                                                vm.open(Screen.Genre(shelf.genre))
+                                            }
                                         }
                                     }
                                 }
@@ -667,6 +704,86 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+private const val HERO_PAGE_MS = 9_000L
+
+/** The films the top of Home pages through: the main one, then others being watched or new, five at most. */
+private fun heroPages(feed: HomeFeed, hero: Movie): List<Movie> {
+    val pool = feed.shelves.filter { it.title == "Continue watching" || it.title == "Recently added" || it.title == "Unwatched" }
+        .flatMap { it.movies }
+    return (listOf(hero) + pool).filter { !it.isEpisode || it.id == hero.id }.distinctBy { it.id }.take(5)
+}
+
+/** The words and buttons over the big picture at the top of Home. */
+@Composable
+private fun HeroInfo(
+    vm: AppModel,
+    movie: Movie,
+    resume: Boolean,
+    playFocus: FocusRequester,
+    onFocus: () -> Unit,
+    onNext: () -> Unit,
+    play: (String, Boolean) -> Unit
+) {
+    var circleLabel by remember { mutableStateOf("") }
+    Column(
+        Modifier.fillMaxWidth(0.56f).fillMaxHeight().padding(bottom = 34.dp),
+        verticalArrangement = Arrangement.Bottom
+    ) {
+        Kicker(if (resume) "Continue watching" else movie.genres.take(2).joinToString("  ·  ").ifBlank { "Recently added" })
+        TitleArt(vm, movie, maxLines = 2)
+        if (movie.isEpisode) Text(movie.cardTitle, style = TvType.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            MetaLine(movie, showEnds = false)
+            Badges(movie.formatBadges.take(3))
+        }
+        if (movie.overview.isNotBlank()) {
+            Text(movie.overview, style = TvType.body, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+        }
+        Row(
+            Modifier.padding(top = 16.dp).focusRestorer().focusGroup(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TvButton(
+                if (resume) "Resume" else "Play",
+                icon = R.drawable.ic_play,
+                primary = true,
+                large = true,
+                focusRequester = playFocus,
+                onFocus = onFocus
+            ) { play(movie.id, false) }
+            if (resume && movie.runtimeTicks > 0) {
+                Column(Modifier.width(110.dp)) {
+                    ProgressBar(movie.progress)
+                    Text(
+                        "${runtimeLabel((movie.runtimeTicks - movie.positionTicks).coerceAtLeast(0L))} left",
+                        style = TvType.small,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+            CircleButton(R.drawable.ic_info, "Details", onFocus = { if (it) { onFocus(); circleLabel = "Details" } else circleLabel = "" }) {
+                vm.rememberFocus("actions")
+                vm.openItem(movie)
+            }
+            CircleButton(
+                R.drawable.ic_forward,
+                "Surprise me",
+                modifier = Modifier.onKeyEvent { event ->
+                    // Right from the last button turns the page.
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionRight) {
+                        onNext()
+                        true
+                    } else false
+                },
+                onFocus = { if (it) { onFocus(); circleLabel = "Surprise me" } else circleLabel = "" }
+            ) { vm.surprise(play) }
+            if (circleLabel.isNotBlank()) Text(circleLabel, style = TvType.small, color = Cream)
         }
     }
 }
@@ -1111,57 +1228,55 @@ private fun DetailBody(
     ) {
         item(key = "head") {
             Column(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth(0.66f)) {
-                    if (movie.genres.isNotEmpty()) Kicker(movie.genres.take(3).joinToString("  ·  "))
+                Column(Modifier.fillMaxWidth(0.6f)) {
                     TitleArt(vm, movie, maxLines = 2)
                     Spacer(Modifier.height(10.dp))
-                    MetaLine(movie)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (movie.genres.isNotEmpty()) Text(movie.genres.take(2).joinToString(", ") + "  ·", style = TvType.body, color = Cream)
+                        MetaLine(movie, showEnds = false)
+                    }
                     val badges = movie.formatBadges
                     if (badges.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Badges(badges)
                     }
-                    if (movie.progress > 0.02f) {
-                        Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            ProgressBar(movie.progress, Modifier.width(160.dp))
-                            Text(
-                                "   ${runtimeLabel((movie.runtimeTicks - movie.positionTicks).coerceAtLeast(0L))} left",
-                                style = TvType.small
-                            )
-                        }
-                    }
                     if (movie.tagline.isNotBlank()) {
                         Text(movie.tagline, style = TvType.body.copy(fontStyle = FontStyle.Italic), color = Cream, modifier = Modifier.padding(top = 12.dp))
                     }
                     if (movie.overview.isNotBlank()) {
-                        Text(movie.overview, style = TvType.body, maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                        Text(movie.overview, style = TvType.body, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
                     }
+                    val stars = movie.people.filter { it.type == "Actor" }.take(3).joinToString(", ") { it.name }
+                    val directors = movie.people.filter { it.type == "Director" }.take(2).joinToString(", ") { it.name }
+                    if (stars.isNotBlank()) Text("Starring $stars", style = TvType.small, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
+                    if (directors.isNotBlank()) Text("Director $directors", style = TvType.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(18.dp))
+                // One white pill for the main thing, round buttons for the rest; the focused round
+                // button's name shows beside them, so they stay small without being a guessing game.
+                var circleLabel by remember { mutableStateOf("") }
+                fun named(label: String): (Boolean) -> Unit = { focused ->
+                    if (focused) circleLabel = label else if (circleLabel == label) circleLabel = ""
+                }
                 Row(
                     Modifier.focusRestorer().focusGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     val resume = movie.positionTicks > 0
                     TvButton(
                         if (resume) "Resume from ${ticksToClock(movie.positionTicks)}" else "Play",
-                        Modifier.width(if (resume) 210.dp else 120.dp),
                         icon = R.drawable.ic_play,
                         primary = true,
+                        large = true,
                         focusRequester = playFocus
                     ) { play(movie.id, false) }
-                    if (resume) TvButton("From the start", icon = R.drawable.ic_restart) { play(movie.id, true) }
-                    TvButton(if (movie.favorite) "In favorites" else "Favorite", icon = R.drawable.ic_heart, selected = movie.favorite) {
-                        vm.toggleFavorite(movie)
-                    }
-                    TvButton(if (movie.played) "Watched" else "Mark watched", icon = R.drawable.ic_check, selected = movie.played) {
-                        vm.togglePlayed(movie)
-                    }
+                    if (resume) CircleButton(R.drawable.ic_restart, "Play from the start", onFocus = named("Play from the start")) { play(movie.id, true) }
                     val localTrailer = vm.trailers[movie.id]?.firstOrNull()
                     val remoteTrailer = movie.remoteTrailers.firstOrNull()
                     if (localTrailer != null || remoteTrailer != null) {
                         val context = LocalContext.current
-                        TvButton("Trailer", icon = R.drawable.ic_trailer) {
+                        CircleButton(R.drawable.ic_trailer, "Trailer", onFocus = named("Trailer")) {
                             if (localTrailer != null) {
                                 play(localTrailer.id, true)
                             } else if (remoteTrailer != null) {
@@ -1172,6 +1287,18 @@ private fun DetailBody(
                             }
                         }
                     }
+                    val fav = if (movie.favorite) "In My list" else "Add to My list"
+                    CircleButton(R.drawable.ic_heart, fav, selected = movie.favorite, onFocus = named(fav)) { vm.toggleFavorite(movie) }
+                    val seen = if (movie.played) "Watched" else "Mark as watched"
+                    CircleButton(R.drawable.ic_check, seen, selected = movie.played, onFocus = named(seen)) { vm.togglePlayed(movie) }
+                    if (circleLabel.isNotBlank()) Text(circleLabel, style = TvType.body, color = Cream)
+                }
+                if (movie.progress > 0.02f) {
+                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ProgressBar(movie.progress, Modifier.width(160.dp))
+                        val left = (movie.runtimeTicks - movie.positionTicks).coerceAtLeast(0L)
+                        Text("   ${runtimeLabel(left)} left  ·  ends at ${endsLabel(left)}", style = TvType.small)
+                    }
                 }
                 if (vm.message.isNotBlank()) Text(vm.message, style = TvType.body, color = Cream, modifier = Modifier.padding(top = 10.dp))
             }
@@ -1179,15 +1306,14 @@ private fun DetailBody(
         if (crew.isNotEmpty()) {
             item(key = "crew") {
                 Column {
-                    Text("Cast & crew", style = TvType.title, modifier = Modifier.padding(bottom = 8.dp))
+                    Text("Cast & crew", style = TvType.title, modifier = Modifier.padding(bottom = 10.dp))
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp, horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 2.dp),
                         modifier = Modifier.focusRestorer().focusGroup()
                     ) {
                         items(crew, key = { it.type + it.name }) { person ->
-                            val label = if (person.type == "Director") "Director · ${person.name}" else person.name
-                            TvButton(label, onFocus = { vm.hover(Screen.Person(person.name, person.type)) }) {
+                            PersonCircle(person.name, if (person.type == "Actor") "" else person.type, onFocus = { vm.hover(Screen.Person(person.name, person.type)) }) {
                                 vm.rememberFocus("person/${person.name}")
                                 vm.open(Screen.Person(person.name, person.type))
                             }
@@ -1222,6 +1348,67 @@ private fun DetailBody(
                 }
             }
         }
+        val about = aboutCards(movie)
+        if (about.isNotEmpty()) {
+            item(key = "about") {
+                Column {
+                    Text("About", style = TvType.title, modifier = Modifier.padding(bottom = 10.dp))
+                    Row(Modifier.focusRestorer().focusGroup(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        about.forEach { (heading, lines) -> AboutCard(heading, lines, Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+/** The cards at the bottom of a movie page: the facts, and what's in the file. */
+private fun aboutCards(movie: Movie): List<Pair<String, List<String>>> = buildList {
+    val info = buildList {
+        movie.year?.let { add("Released $it") }
+        runtimeLabel(movie.runtimeTicks).takeIf { it.isNotBlank() }?.let { add("Runtime $it") }
+        if (movie.officialRating.isNotBlank()) add("Rated ${movie.officialRating}")
+        movie.studios.firstOrNull()?.let { add(it) }
+    }
+    if (info.isNotEmpty()) add("Info" to info)
+    val audio = movie.streams.filter { it.type == "Audio" }.map { it.label() }.distinct()
+    if (audio.isNotEmpty()) add("Audio" to audio.take(4))
+    val subs = subtitleLabels(movie.streams).values.distinct()
+    if (subs.isNotEmpty()) add("Subtitles" to subs.take(4) + if (subs.size > 4) listOf("and ${subs.size - 4} more") else emptyList())
+    movie.streams.firstOrNull { it.type == "Video" }?.let { video ->
+        val lines = buildList {
+            val size = when {
+                video.width >= 3200 || video.height >= 1800 -> "4K"
+                video.height >= 1000 || video.width >= 1800 -> "1080p"
+                video.height >= 700 || video.width >= 1200 -> "720p"
+                video.height > 0 -> "${video.height}p"
+                else -> ""
+            }
+            add(listOf(size, video.codec.uppercase()).filter { it.isNotBlank() }.joinToString(" · "))
+            if (video.videoRangeType.isNotBlank() && video.videoRangeType != "SDR") add(video.videoRangeType)
+            if (video.frameRate > 0f) add("%.3f fps".format(java.util.Locale.US, video.frameRate).replace(".000", ""))
+        }.filter { it.isNotBlank() }
+        if (lines.isNotEmpty()) add("Video" to lines)
+    }
+}
+
+/** One card of [aboutCards]: focusable, so the remote can scroll down to it. */
+@Composable
+private fun AboutCard(heading: String, lines: List<String>, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Column(
+        modifier
+            .heightIn(min = 120.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f))
+            .border(1.dp, if (focused) Color.White.copy(alpha = 0.7f) else Line, RoundedCornerShape(16.dp))
+            .clickable(interaction, indication = null) {}
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Text(heading.uppercase(), style = TvType.kicker, modifier = Modifier.padding(bottom = 8.dp))
+        lines.forEach { Text(it, style = TvType.body, color = Cream, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     }
 }
 

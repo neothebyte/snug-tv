@@ -21,8 +21,9 @@ val OnFocus = Palette.OnFocus
 
 val SafeX = tv.livingroom.ui.SafeX
 val SafeY = tv.livingroom.ui.SafeY
-val RailCollapsed = 64.dp
-val RailExpanded = 196.dp
+/** The closed menu: an invisible strip at the left edge, there only so Left can reach it. */
+val RailCollapsed = 14.dp
+val RailExpanded = 210.dp
 
 val TvType = TypeScale
 val Inter = tv.livingroom.ui.Inter

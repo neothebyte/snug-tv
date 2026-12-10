@@ -1,5 +1,16 @@
 package tv.livingroom.watch
 
+import android.content.Intent
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.draw.drawBehind
+import tv.livingroom.ui.drawFocusGlow
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -153,6 +164,10 @@ class PlayerActivity : ComponentActivity() {
     private var showAllSubs by mutableStateOf(false)
     private var remoteHits by mutableStateOf<List<RemoteSubtitle>>(emptyList())
     private var remoteNote by mutableStateOf("")
+    /** Films offered at the end of a film, best first; null while the end card isn't showing. */
+    private var endPicks by mutableStateOf<List<Movie>?>(null)
+    private var endJob: Job? = null
+    private var endDismissed = false
     /** The episode offered in the Up next card; null while the card isn't showing. */
     private var upNext by mutableStateOf<Movie?>(null)
     private var nextJob: Job? = null
@@ -256,7 +271,12 @@ class PlayerActivity : ComponentActivity() {
                             reportStop()
                             val finished = movie
                             // Nobody answered "Are you still watching?", so stop here rather than play on.
-                            if (finished?.isEpisode == true && !stillWatchingDue()) offerNext(finished) else finish()
+                            when {
+                                finished?.isEpisode == true && !stillWatchingDue() -> offerNext(finished)
+                                // A film: offer something else to watch instead of dropping back to Home.
+                                finished != null && !finished.isEpisode -> showEndCard(finished, force = true)
+                                else -> finish()
+                            }
                         }
                     }
 
@@ -580,6 +600,18 @@ class PlayerActivity : ComponentActivity() {
         val part = segments.firstOrNull { it.type in SKIPPABLE && nowMs >= it.startMs && nowMs < it.endMs - 1_000 && it.startMs !in skipped }
         if (part != null) skipLabel = SKIPPABLE.getValue(part.type)
         skipEndMs = part?.endMs
+        val item = movie
+        if (item != null && !item.isEpisode) {
+            // A film with known credits: the end card comes up as they start, with the credits in the corner.
+            val outro = segments.firstOrNull { it.type == "Outro" } ?: return
+            if (durationMs - outro.startMs < 5_000) return
+            if (nowMs < outro.startMs - 1_000) {
+                endDismissed = false
+            } else if (nowMs >= outro.startMs && panel == null) {
+                showEndCard(item)
+            }
+            return
+        }
         val next = nextEpisode ?: return
         val at = upNextAtMs()
         if (nowMs < at - 1_000) {
@@ -596,6 +628,39 @@ class PlayerActivity : ComponentActivity() {
         segments.firstOrNull { it.type in SKIPPABLE && it.endMs == end }?.let { skipped += it.startMs }
         skipEndMs = null
         seekTo(end)
+    }
+
+    /** Brings up the end card for [film], looking up what's like it first. Once dismissed it stays away until [force]. */
+    private fun showEndCard(film: Movie, force: Boolean = false) {
+        if (endPicks != null || endJob?.isActive == true) return
+        if (endDismissed && !force) return
+        endJob = lifecycleScope.launch {
+            val picks = runCatching { withContext(Dispatchers.IO) { api.similar(film.id, 12) } }.getOrDefault(emptyList())
+                .filter { it.id != film.id && !it.isEpisode }
+            panel = null
+            controls = false
+            endPicks = picks
+        }
+    }
+
+    /** Back to the full-screen credits; the end card comes back by itself when the film ends. */
+    private fun watchCredits() {
+        endDismissed = true
+        endPicks = null
+        showControls()
+    }
+
+    /** Plays [pick] in a fresh player, so it starts with its own tracks and settings. */
+    private fun playPick(pick: Movie) {
+        reportStop()
+        startActivity(
+            Intent(this, PlayerActivity::class.java)
+                .putExtra(EXTRA_ID, pick.id)
+                .putExtra(EXTRA_LIBRARY_EMPTY, libraryEmpty)
+                .putExtra(EXTRA_ART, api.backdropUrl(pick, 1280))
+                .putExtra(EXTRA_HEADLINE, pick.name)
+        )
+        finish()
     }
 
     /** After a few episodes in a row with nobody touching the remote, ask before carrying on. */
@@ -768,6 +833,8 @@ class PlayerActivity : ComponentActivity() {
 
     private fun goBack() {
         when {
+            endPicks != null && !ended -> watchCredits()
+            endPicks != null -> finish()
             upNext != null && !ended -> keepWatching()
             upNext != null -> finish()
             error != null -> finish()
@@ -779,8 +846,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun handleKey(code: Int, repeat: Int): Boolean {
-        // The up-next card's buttons take the remote while it shows.
-        if (upNext != null) return false
+        // The up-next and end cards' buttons take the remote while they show.
+        if (upNext != null || endPicks != null) return false
         when (code) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> {
                 togglePlay()
@@ -957,7 +1024,8 @@ class PlayerActivity : ComponentActivity() {
             delay(store.controlsSeconds * 1000L)
             controls = false
         }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.fillMaxSize().background(if (endPicks != null) Ink else Color.Black)) {
+            val corner = endPicks != null
             exo?.let { player ->
                 AndroidView(
                     factory = { context ->
@@ -971,10 +1039,14 @@ class PlayerActivity : ComponentActivity() {
                             setKeepContentOnPlayerReset(true)
                         }
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = if (corner) {
+                        Modifier.align(Alignment.TopEnd).padding(top = SafeY, end = SafeX).width(320.dp).aspectRatio(16f / 9f)
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
                 )
             }
-            Subtitles()
+            if (!corner) Subtitles()
             AnimatedVisibility(!started && error == null, enter = fadeIn(), exit = fadeOut(tween(450))) {
                 StartCover()
             }
@@ -989,11 +1061,11 @@ class PlayerActivity : ComponentActivity() {
             if (preview != null && !controls && error == null) {
                 SeekStrip(preview)
             }
-            AnimatedVisibility(started && controls && panel == null && error == null && upNext == null, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(started && (controls || panel != null) && error == null && upNext == null && endPicks == null, enter = fadeIn(), exit = fadeOut()) {
                 Controls()
             }
             AnimatedVisibility(
-                started && skipEndMs != null && !controls && seekPreviewMs == null && panel == null && error == null && upNext == null,
+                started && skipEndMs != null && !controls && seekPreviewMs == null && panel == null && error == null && upNext == null && endPicks == null,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = SafeX, vertical = SafeY)
@@ -1003,6 +1075,7 @@ class PlayerActivity : ComponentActivity() {
             panel?.let { PanelSheet(it) }
             error?.let { ErrorOverlay(it) }
             upNext?.let { UpNextCard(it) }
+            endPicks?.let { EndCard(it) }
         }
     }
 
@@ -1032,7 +1105,7 @@ class PlayerActivity : ComponentActivity() {
     /** The title and summary over a dimmed picture after a moment on pause. */
     @Composable
     private fun PauseInfo() {
-        val paused = started && !playing && !loading && panel == null && error == null && upNext == null
+        val paused = started && !playing && !loading && panel == null && error == null && upNext == null && endPicks == null
         var show by remember { mutableStateOf(false) }
         LaunchedEffect(paused) {
             if (!paused) {
@@ -1055,14 +1128,32 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /** Looks focused on purpose: OK presses it while it shows (see handleKey). */
+    /**
+     * Looks focused on purpose: OK presses it while it shows (see handleKey). The amber line under it
+     * shrinks as the intro runs out, so it's clear it won't stay.
+     */
     @Composable
     private fun SkipIntroButton() {
-        Row(
-            Modifier.clip(RoundedCornerShape(20.dp)).background(Color.White).padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("$skipLabel  ›", style = TvType.button, color = OnFocus)
+        val end = skipEndMs ?: return
+        val part = segments.firstOrNull { it.endMs == end }
+        val left = if (part != null && part.endMs > part.startMs) {
+            ((part.endMs - positionMs).toFloat() / (part.endMs - part.startMs)).coerceIn(0f, 1f)
+        } else 1f
+        Column(horizontalAlignment = Alignment.End) {
+            Row(
+                Modifier
+                    .drawBehind { drawFocusGlow(22.dp) }
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(Color.White)
+                    .padding(horizontal = 20.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(skipLabel, style = TvType.button.copy(fontSize = 15.sp), color = OnFocus)
+                Image(painterResource(R.drawable.ic_forward), contentDescription = null, colorFilter = ColorFilter.tint(OnFocus), modifier = Modifier.padding(start = 8.dp).size(16.dp))
+            }
+            Box(Modifier.padding(top = 8.dp, end = 6.dp).width(120.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.25f))) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(left).background(Accent))
+            }
         }
     }
 
@@ -1121,6 +1212,52 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** What to watch next when a film ends, or while its credits roll in the corner. Nothing starts by itself. */
+    @Composable
+    private fun EndCard(picks: List<Movie>) {
+        val first = picks.firstOrNull()
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            delay(30)
+            runCatching { focus.requestFocus() }
+        }
+        Column(Modifier.fillMaxSize().padding(horizontal = SafeX, vertical = SafeY)) {
+            Column(Modifier.fillMaxWidth(0.56f).padding(top = 12.dp)) {
+                if (first != null) {
+                    Kicker("Up next for you", Modifier)
+                    Text(first.name, style = TvType.display, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val meta = listOfNotNull(first.year?.toString(), first.genres.take(2).joinToString(", ").ifBlank { null }, runtimeLabel(first.runtimeTicks).ifBlank { null })
+                    Text(meta.joinToString("  ·  "), style = TvType.body, color = Cream, modifier = Modifier.padding(top = 6.dp))
+                    if (first.overview.isNotBlank()) {
+                        Text(first.overview, style = TvType.body, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp))
+                    }
+                } else {
+                    Kicker(if (ended) "The end" else "Credits")
+                    Text(headline, style = TvType.display, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (first != null) {
+                        TvButton("Play", icon = R.drawable.ic_play, primary = true, large = true, focusRequester = focus) { playPick(first) }
+                    }
+                    if (!ended) {
+                        TvButton("Watch credits", large = true, focusRequester = if (first == null) focus else null) { watchCredits() }
+                    }
+                    TvButton("Back to Home", large = true, focusRequester = if (first == null && ended) focus else null) { finish() }
+                }
+            }
+            val more = picks.drop(1).take(8)
+            if (more.isNotEmpty()) {
+                Spacer(Modifier.weight(1f))
+                Text("More like ${headline.ifBlank { "this" }}", style = TvType.title, modifier = Modifier.padding(bottom = 8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 8.dp, horizontal = 2.dp)) {
+                    items(more, key = { it.id }) { pick ->
+                        PosterCard(pick, api.posterUrl(pick), width = 92.dp, showTitle = false) { playPick(pick) }
+                    }
+                }
+            }
+        }
+    }
+
     @Composable
     private fun Subtitles() {
         var line by remember { mutableStateOf("") }
@@ -1135,7 +1272,7 @@ class PlayerActivity : ComponentActivity() {
                 delay(100)
             }
         }
-        val lift = if (controls && panel == null) 150.dp else 36.dp
+        val lift = if (controls || panel != null) 150.dp else 36.dp
         Box(Modifier.fillMaxSize().padding(bottom = lift, start = 80.dp, end = 80.dp), contentAlignment = Alignment.BottomCenter) {
             if (line.isNotBlank()) {
                 Text(
@@ -1271,7 +1408,9 @@ class PlayerActivity : ComponentActivity() {
         val chaptersFocus = remember { FocusRequester() }
         val speedFocus = remember { FocusRequester() }
         val infoFocus = remember { FocusRequester() }
-        LaunchedEffect(Unit) {
+        // The controls stay up under a menu, so when the menu closes the button that opened it takes focus back.
+        LaunchedEffect(panel) {
+            if (panel != null) return@LaunchedEffect
             val target = when (lastPanel) {
                 Panel.Subtitles, Panel.Online -> subsFocus
                 Panel.Audio -> audioFocus
@@ -1284,56 +1423,62 @@ class PlayerActivity : ComponentActivity() {
             delay(30)
             runCatching { target.requestFocus() }.onFailure { runCatching { playFocus.requestFocus() } }
         }
+        var iconLabel by remember { mutableStateOf("") }
+        fun named(label: String): (Boolean) -> Unit = { focused ->
+            if (focused) iconLabel = label else if (iconLabel == label) iconLabel = ""
+        }
         Box(Modifier.fillMaxSize()) {
             Box(
-                Modifier.fillMaxWidth().height(130.dp).background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(260.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000))))
             )
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(230.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-            )
-            Column(Modifier.padding(horizontal = SafeX, vertical = SafeY)) {
-                Text(title, style = TvType.headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val left = (durationMs - positionMs).coerceAtLeast(0L)
-                if (durationMs > 0) Text("Ends at ${endsLabel(left * 10_000L)}", style = TvType.body, modifier = Modifier.padding(top = 4.dp))
-            }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = SafeX, vertical = SafeY)
             ) {
-                Scrubber()
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                    Text(clock(positionMs), style = TvType.body, color = Cream)
-                    Spacer(Modifier.weight(1f))
-                    Text("−" + clock((durationMs - positionMs).coerceAtLeast(0L)), style = TvType.body)
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvButton("10", icon = R.drawable.ic_replay) { seekBy(-10_000) }
-                    TvButton(
-                        if (playing) "Pause" else "Play",
-                        Modifier.width(96.dp),
-                        icon = if (playing) R.drawable.ic_pause else R.drawable.ic_play,
-                        primary = true,
-                        focusRequester = playFocus
-                    ) { togglePlay() }
-                    TvButton("10", icon = R.drawable.ic_forward) { seekBy(10_000) }
-                    Spacer(Modifier.weight(1f))
-                    val subLabel = subStreams.find { it.index == selectedSub }?.let { shortLabel(it) } ?: "Off"
-                    TvButton("Subtitles · $subLabel", icon = R.drawable.ic_subs, focusRequester = subsFocus) { openPanel(Panel.Subtitles) }
-                    if (audioStreams.size > 1) {
-                        val audioLabel = audioStreams.find { it.index == selectedAudio }?.let { shortLabel(it) } ?: "Audio"
-                        TvButton(audioLabel, icon = R.drawable.ic_audio, focusRequester = audioFocus) { openPanel(Panel.Audio) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f)) {
+                        if (kicker.isNotBlank()) Kicker(kicker)
+                        Text(headline.ifBlank { title }, style = TvType.headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (chapters.size > 1) TvButton("Chapters", icon = R.drawable.ic_chapters, focusRequester = chaptersFocus) { openPanel(Panel.Chapters) }
-                    TvButton(if (speed == 1f) "1×" else "${speed}×", icon = R.drawable.ic_speed, focusRequester = speedFocus) { openPanel(Panel.Speed) }
-                    TvButton("Info", icon = R.drawable.ic_info, focusRequester = infoFocus) { openPanel(Panel.Info) }
+                    if (iconLabel.isNotBlank()) {
+                        Text(iconLabel, style = TvType.small, color = Cream, maxLines = 1, modifier = Modifier.padding(end = 14.dp, bottom = 12.dp))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        val subLabel = subStreams.find { it.index == selectedSub }?.let { shortLabel(it) } ?: "Off"
+                        CircleButton(R.drawable.ic_subs, "Subtitles · $subLabel", focusRequester = subsFocus, onFocus = named("Subtitles · $subLabel")) { openPanel(Panel.Subtitles) }
+                        if (audioStreams.size > 1) {
+                            val audioLabel = audioStreams.find { it.index == selectedAudio }?.let { shortLabel(it) } ?: ""
+                            CircleButton(R.drawable.ic_audio, "Audio · $audioLabel", focusRequester = audioFocus, onFocus = named("Audio · $audioLabel")) { openPanel(Panel.Audio) }
+                        }
+                        if (chapters.size > 1) CircleButton(R.drawable.ic_chapters, "Chapters", focusRequester = chaptersFocus, onFocus = named("Chapters")) { openPanel(Panel.Chapters) }
+                        val speedLabel = "Speed · " + if (speed == 1f) "Normal" else "${speed}×"
+                        CircleButton(R.drawable.ic_speed, speedLabel, focusRequester = speedFocus, onFocus = named(speedLabel)) { openPanel(Panel.Speed) }
+                        CircleButton(R.drawable.ic_info, "Playback info", focusRequester = infoFocus, onFocus = named("Playback info")) { openPanel(Panel.Info) }
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Scrubber(playFocus)
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Image(
+                        painterResource(if (playing) R.drawable.ic_play else R.drawable.ic_pause),
+                        contentDescription = if (playing) "Playing" else "Paused",
+                        colorFilter = ColorFilter.tint(Cream),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text("  " + clock(positionMs), style = TvType.body, color = Cream)
+                    Spacer(Modifier.weight(1f))
+                    val left = (durationMs - positionMs).coerceAtLeast(0L)
+                    if (durationMs > 0) Text("Ends at ${endsLabel(left * 10_000L)}", style = TvType.body)
+                    Spacer(Modifier.weight(1f))
+                    Text("−" + clock(left), style = TvType.body)
                 }
             }
         }
     }
 
     @Composable
-    private fun Scrubber() {
+    private fun Scrubber(requester: FocusRequester) {
+
         val interaction = remember { MutableInteractionSource() }
         val focused by interaction.collectIsFocusedAsState()
         Column(
@@ -1359,13 +1504,14 @@ class PlayerActivity : ComponentActivity() {
                         else -> false
                     }
                 }
+                .focusRequester(requester)
                 .focusable(interactionSource = interaction)
         ) {
             seekPreviewMs?.let { if (focused) SeekThumbnail(it) }
             if (focused) {
                 val preview = seekPreviewMs
                 Text(
-                    if (preview != null) clock(preview) else "◀  ▶  to skip",
+                    if (preview != null) clock(preview) else "◀ ▶  10 s back or ahead  ·  OK to pause",
                     style = TvType.small,
                     color = Cream,
                     modifier = Modifier.padding(bottom = 4.dp)
@@ -1375,16 +1521,23 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    @kotlin.OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
     @Composable
     private fun PanelSheet(which: Panel) {
-        Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
+        Box(Modifier.fillMaxSize()) {
+            // A menu that rises from the buttons over the controls, like a pop-up, rather than a sheet over the film.
             Column(
                 Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(340.dp)
-                    .background(Color(0xF014161D))
-                    .padding(horizontal = 22.dp, vertical = SafeY)
+                    .align(Alignment.BottomEnd)
+                    .padding(end = SafeX, bottom = SafeY + 96.dp)
+                    .width(330.dp)
+                    .heightIn(max = 330.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xF2181A21))
+                    .border(1.dp, Line, RoundedCornerShape(20.dp))
+                    .focusProperties { exit = { FocusRequester.Cancel } }
+                    .focusGroup()
+                    .padding(horizontal = 12.dp, vertical = 14.dp)
             ) {
                 val heading = when (which) {
                     Panel.Subtitles -> "Subtitles"
@@ -1394,7 +1547,7 @@ class PlayerActivity : ComponentActivity() {
                     Panel.Speed -> "Playback speed"
                     Panel.Info -> "Playback info"
                 }
-                Text(heading, style = TvType.headline, modifier = Modifier.padding(bottom = 12.dp))
+                Kicker(heading, Modifier.padding(start = 8.dp, top = 2.dp))
                 val rows = panelRows(which)
                 val start = rows.indexOfFirst { it.selected }.coerceAtLeast(0)
                 val list = rememberLazyListState(initialFirstVisibleItemIndex = (start - 2).coerceAtLeast(0))
@@ -1406,7 +1559,7 @@ class PlayerActivity : ComponentActivity() {
                 if (which == Panel.Online && remoteNote.isNotBlank()) {
                     Text(remoteNote, style = TvType.body, color = Cream, modifier = Modifier.padding(bottom = 10.dp))
                 }
-                LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+                LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     itemsIndexed(rows) { index, row ->
                         PanelRow(row, if (index == start) focus else null)
                     }
