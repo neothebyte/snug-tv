@@ -54,7 +54,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -169,6 +171,7 @@ fun TvButton(
     primary: Boolean = false,
     selected: Boolean = false,
     focusRequester: FocusRequester? = null,
+    large: Boolean = false,
     onFocus: () -> Unit = {},
     onClick: () -> Unit
 ) {
@@ -188,12 +191,12 @@ fun TvButton(
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { if (it.isFocused) onFocus() }
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(17.dp))
+            .heightIn(min = if (large) 40.dp else 34.dp)
+            .clip(Pill)
             .background(background)
-            .border(1.dp, if (focused || primary) Color.Transparent else Line, RoundedCornerShape(17.dp))
+            .border(1.dp, if (focused || primary) Color.Transparent else Line, Pill)
             .clickable(interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = if (large) 20.dp else 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
@@ -209,10 +212,169 @@ fun TvButton(
             Box(Modifier.size(6.dp).clip(CircleShape).background(if (focused) OnFocus else Accent))
         }
         if (label.isNotEmpty()) {
-            Text(label, style = TvType.button, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, style = if (large) TvType.button.copy(fontSize = 15.sp) else TvType.button, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
+
+private val Pill = RoundedCornerShape(percent = 50)
+
+/**
+ * A round button with only an icon, like the secondary actions on a movie page. Its name is
+ * spoken by TalkBack and shown by the screen beside it while it has focus (see [onFocus]).
+ */
+@Composable
+fun CircleButton(
+    icon: Int,
+    label: String,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    size: Dp = 40.dp,
+    focusRequester: FocusRequester? = null,
+    onFocus: (Boolean) -> Unit = {},
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) FocusScale.Tile else 1f, Motion.focus(), label = "circle")
+    val tint = when {
+        focused -> OnFocus
+        selected -> Accent
+        else -> Cream
+    }
+    Box(
+        modifier
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { onFocus(it.isFocused) }
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .size(size)
+            .clip(CircleShape)
+            .background(if (focused) Color.White else Color(0x99282A34))
+            .border(1.dp, if (focused) Color.Transparent else Line, CircleShape)
+            .clickable(interaction, indication = null, onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(painterResource(icon), contentDescription = label, colorFilter = ColorFilter.tint(tint), modifier = Modifier.size(size * 0.45f))
+    }
+}
+
+/**
+ * A wide 16:9 card with the film's backdrop, its name and how far through it is: the Continue
+ * watching row. The name sits on the picture, so the row never changes height on focus.
+ */
+@Composable
+fun StillCard(
+    movie: Movie,
+    imageUrl: String?,
+    modifier: Modifier = Modifier,
+    width: Dp = 200.dp,
+    autoFocus: Boolean = false,
+    onFocus: () -> Unit = {},
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) FocusScale.Card else 1f, Motion.focus(), label = "still")
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) runCatching { requester.requestFocus() }
+    }
+    Column(
+        modifier
+            .width(width)
+            .focusRequester(requester)
+            .onFocusChanged { if (it.isFocused) onFocus() }
+            .clickable(interaction, indication = null, onClick = onClick)
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .drawBehind { if (focused) drawFocusGlow(12.dp) }
+                .clip(RoundedCornerShape(12.dp))
+                .border(if (focused) 2.dp else 0.5.dp, if (focused) Color.White else Line, RoundedCornerShape(12.dp))
+        ) {
+            if (imageUrl != null) {
+                val context = LocalContext.current
+                val request = remember(imageUrl) { ImageRequest.Builder(context).data(imageUrl).allowRgb565(true).build() }
+                val blur = rememberBlurHashPainter(movie.backdropHash, PosterBlankPainter)
+                AsyncImage(
+                    model = request,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    placeholder = blur,
+                    error = PosterBlankPainter,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(Modifier.fillMaxSize().background(PosterBlank))
+            }
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(56.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000))))
+            )
+            Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Text(movie.cardTitle, style = TvType.button, color = Cream, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (movie.progress > 0.02f) {
+                    Spacer(Modifier.height(5.dp))
+                    Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.3f))) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(movie.progress.coerceIn(0f, 1f)).background(Cream))
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        val left = (movie.runtimeTicks - movie.positionTicks).coerceAtLeast(0L)
+        Text(
+            if (movie.positionTicks > 0 && movie.runtimeTicks > 0) "${runtimeLabel(left)} left" else movie.year?.toString().orEmpty(),
+            style = TvType.small,
+            color = if (focused) Cream else Muted,
+            maxLines = 1,
+            modifier = Modifier.graphicsLayer { translationY = if (focused) 4.dp.toPx() else 0f }
+        )
+    }
+}
+
+/** A person on a movie page: a round badge with their initials, and their name under it. */
+@Composable
+fun PersonCircle(name: String, role: String, onFocus: () -> Unit = {}, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val scale by animateFloatAsState(if (focused) FocusScale.Tile else 1f, Motion.focus(), label = "person")
+    val initials = name.split(' ').filter { it.isNotBlank() }.let { parts ->
+        (parts.firstOrNull()?.take(1).orEmpty() + if (parts.size > 1) parts.last().take(1) else "").uppercase()
+    }
+    // A steady colour per name, from a few quiet ones, so the row isn't a wall of grey.
+    val tone = PersonTones[(name.hashCode() and 0x7fffffff) % PersonTones.size]
+    Column(
+        Modifier
+            .width(84.dp)
+            .onFocusChanged { if (it.isFocused) onFocus() }
+            .clickable(interaction, indication = null, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(if (focused) Color.White else tone)
+                .border(1.dp, if (focused) Color.Transparent else Line, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(initials, style = TvType.title, color = if (focused) OnFocus else Cream)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(name, style = TvType.small, color = if (focused) Cream else Muted, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        if (role.isNotBlank()) Text(role, style = TvType.small, color = Faint, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }
+}
+
+private val PersonTones = listOf(Color(0xFF4A3F35), Color(0xFF35404A), Color(0xFF4A3535), Color(0xFF354A40), Color(0xFF40354A), Color(0xFF2F4550))
 
 @Composable
 fun PosterCard(

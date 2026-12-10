@@ -105,6 +105,8 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false)
     var message by mutableStateOf("")
     var featuredId by mutableStateOf<String?>(null)
+    /** Home is showing its rows rather than the big picture at the top, so the backdrop dims. */
+    var homeInRows by mutableStateOf(false)
     var restoreKey: String? = null
     var contentFocused = false
     var osUser by mutableStateOf("")

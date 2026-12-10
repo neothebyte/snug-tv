@@ -12,8 +12,8 @@ android {
         applicationId = "tv.livingroom.watch"
         minSdk = 24
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.15.3"
+        versionCode = 25
+        versionName = "1.16.0"
 
         // Drive mode looks films up on TMDB. A key from ~/.gradle/gradle.properties is built in when
         // there is one; otherwise it is typed in Settings on the TV.
