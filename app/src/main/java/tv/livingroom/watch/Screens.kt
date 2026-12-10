@@ -560,7 +560,6 @@ private fun ProfileTile(
 }
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
-@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
     val feed = vm.home
