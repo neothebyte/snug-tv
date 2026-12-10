@@ -92,6 +92,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -124,7 +125,9 @@ fun WatchApp(vm: AppModel) {
     val api = vm.api
     val screen = vm.screen
     val backdropMovie = when (screen) {
-        Screen.Home -> vm.featured()
+        // While browsing the rows Home sits on plain dark ink: a photo there meant decoding and
+        // cross-fading a full-screen picture on every move, which the TV box's GPU can't keep up with.
+        Screen.Home -> if (vm.homeInRows) null else vm.featured()
         is Screen.Detail -> vm.movieFor(screen.id)
         is Screen.Series -> vm.shows[screen.id]?.series
         else -> null
@@ -576,15 +579,9 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
     var page by remember(feed) { mutableIntStateOf(0) }
     val current = pages.getOrElse(page) { hero }
     var heroFocused by remember { mutableStateOf(restore == null || restore == "actions") }
-    var focusedId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(heroFocused, current.id, focusedId) {
+    LaunchedEffect(heroFocused, current.id) {
         vm.homeInRows = !heroFocused
-        if (heroFocused) {
-            vm.featuredId = current.id
-        } else {
-            delay(240)
-            vm.featuredId = focusedId
-        }
+        if (heroFocused) vm.featuredId = current.id
     }
     // Moves on by itself every few seconds while it has focus and nobody presses anything.
     LaunchedEffect(page, heroFocused, pages.size) {
@@ -595,9 +592,20 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
     val focusManager = LocalFocusManager.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val heroHeight = maxHeight * 0.76f
-        val height by animateDpAsState(if (heroFocused) heroHeight else 0.dp, Motion.slide(), label = "hero")
+        // Read only while measuring, so folding the picture away re-measures this box each frame
+        // instead of recomposing the whole of Home.
+        val height = animateDpAsState(if (heroFocused) heroHeight else 0.dp, Motion.slide(), label = "hero")
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().height(height).clipToBounds()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .layout { measurable, constraints ->
+                        val h = height.value.roundToPx().coerceAtLeast(0)
+                        val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+                        layout(placeable.width, h) { placeable.place(0, 0) }
+                    }
+                    .clipToBounds()
+            ) {
                 Box(Modifier.fillMaxWidth().requiredHeight(heroHeight).align(Alignment.BottomStart)) {
                     HeroInfo(
                         vm,
@@ -663,7 +671,6 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                                         val key = "home/${shelf.title}/${movie.id}"
                                         val onFocus: () -> Unit = {
                                             heroFocused = false
-                                            focusedId = movie.id
                                             vm.hover(vm.screenFor(movie))
                                             vm.prefetchAround(shelf.movies, index, ahead = 5)
                                         }
