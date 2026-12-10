@@ -672,7 +672,7 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                                         val onFocus: () -> Unit = {
                                             heroFocused = false
                                             vm.hover(vm.screenFor(movie))
-                                            vm.prefetchAround(shelf.movies, index, ahead = 5)
+                                            vm.prefetchAround(shelf.movies, index, ahead = 5, backdrop = false)
                                         }
                                         val open: () -> Unit = {
                                             vm.rememberFocus(key)
