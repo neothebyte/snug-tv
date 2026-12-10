@@ -1,6 +1,8 @@
 package tv.livingroom.watch
 
 import android.app.Application
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.getValue
@@ -200,7 +202,14 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     private fun Screen.isRoot(): Boolean =
         this == Screen.Home || this == Screen.Search || this == Screen.Movies || this == Screen.Shows || this == Screen.Genres || this == Screen.Settings
 
-    fun listState(key: String): LazyListState = listStates.getOrPut(key) { LazyListState() }
+    /**
+     * A row nested in a page composes its whole first screenful ahead of time while the page scrolls
+     * towards it (the default is 2 cards), so arriving on a new row doesn't stall to build it.
+     */
+    @OptIn(ExperimentalFoundationApi::class)
+    fun listState(key: String): LazyListState = listStates.getOrPut(key) {
+        LazyListState(prefetchStrategy = LazyListPrefetchStrategy(nestedPrefetchItemCount = ROW_PREFETCH))
+    }
 
     fun gridState(key: String): LazyGridState = gridStates.getOrPut(key) { LazyGridState() }
 
@@ -1278,5 +1287,7 @@ class AppModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val PAGE = 96
         private const val QUICK_POLL_MS = 3_000L
+        /** Cards a row builds ahead of arriving on it: about a screenful of posters. */
+        private const val ROW_PREFETCH = 8
     }
 }
