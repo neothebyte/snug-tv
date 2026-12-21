@@ -19,6 +19,8 @@ Snug installs beside the official Jellyfin app: its package is `tv.livingroom.wa
 - Home opens instantly with the last copy kept on disk, then refreshes. Pictures arrive as WebP with BlurHash placeholders, and the next posters and backdrops are fetched ahead.
 - Full movie and TV show grids with sort, an Unwatched filter and Jump to letter, genre tiles, and search by voice (the remote's microphone or Search key) or with an on-screen keyboard, with recent searches.
 - Title logos, format badges (4K, Dolby Vision, HDR10, Atmos, 5.1) and a Trailer button on title pages.
+- Cast and crew with their photos (from Jellyfin or TMDB), or initials for people without one.
+- The menu stays hidden until you press Left; a small Home sign at the top left of the big picture shows where it is.
 - Continue watching also appears on the TV's own home screen (Google TV and Android TV's Play next row).
 - Switch profile keeps each profile signed in on the TV, so switching back needs no password.
 - TV shows: a grid of shows, and a page per show with a Play or Resume button for the next episode, seasons as tabs, and the episode list with progress and watched marks. When an episode ends, the next one starts after a 10-second countdown.
@@ -207,10 +209,10 @@ The app was called Living Room until version 1.8.1. The couch logo's sources are
 
 <p align="center"><img src="docs/snug-home.jpg" alt="Snug Home on the TV, with the weather and time in the corner and the apps in rows of five" width="720"></p>
 
-`home/` is a second, optional app (version 0.4.0): a simple home screen for the box in the style of Apple TV.
+`home/` is a second, optional app (version 0.4.1): a simple home screen for the box in the style of Apple TV.
 
 - The apps sit in rows of five, and a top shelf above them shows what the focused app is. For Snug it shows what you were watching and what's new, read from Snug (`content://tv.livingroom.watch.shelf`, open only to apps signed with Snug's key), including films from Drive mode.
-- Hold OK on an app to move it, hide it or open its App info; hidden apps come back from the Hidden apps tile. The TV's own Settings is always the last tile, and only once, even on boxes that list their Settings app too.
+- Hold OK on an app to move it, hide it or open its App info (while moving, OK keeps the new place and Back puts it back); hidden apps come back from the Hidden apps tile. The TV's own Settings is always the last tile, and only once, even on boxes that list their Settings app too.
 - The top right corner shows the weather and the time. The city is found from the box's internet connection (ipwho.is, once a day; Bangkok if that fails), the weather comes from [Open-Meteo](https://open-meteo.com) every half hour, and neither needs a key or an account.
 - A home security camera can sit live in the top right of the shelf, under the clock. See [Camera on the home screen](#camera-on-the-home-screen).
 - Tiles, the shelf and the last weather are kept on disk, so the home screen is complete on its first frame.

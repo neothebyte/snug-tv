@@ -74,6 +74,9 @@ interface Library {
     /** The title's logo, for the big title on Home and the detail pages, or null when it has none. */
     fun logoUrl(item: Movie, width: Int = 640): String? = imageUrl(item.logoOwner ?: item.id, "Logo", item.logoTag, width)
 
+    /** A photo of someone in the cast or crew, or null when there is none. */
+    fun personUrl(person: PersonCredit, width: Int = 160): String? = imageUrl(person.id, "Primary", person.imageTag, width)
+
     fun trickplaySheetUrl(itemId: String, info: TrickplayInfo, sheet: Int): String
 
     fun localTrailers(itemId: String): List<Movie>

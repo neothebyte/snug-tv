@@ -10,6 +10,8 @@ val Ink = Palette.Ink
 val Cream = Palette.Cream
 val Muted = Palette.Muted
 val Line = Palette.Line
+/** Small words straight on the shelf's picture, which need to be brighter than on the dark page. */
+val OnPicture = Cream.copy(alpha = 0.9f)
 val TileBlank = Palette.Blank
 val Accent = Palette.Accent
 

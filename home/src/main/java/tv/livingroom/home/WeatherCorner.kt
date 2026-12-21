@@ -48,7 +48,7 @@ fun StatusCorner(weather: Weather?, clock: @Composable () -> Unit, modifier: Mod
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         WeatherIcon(weather.sky, weather.isDay, Modifier.size(24.dp))
                         BasicText("${weather.temperature}°", style = HomeType.clock, modifier = Modifier.padding(start = 8.dp))
-                        Box(Modifier.padding(horizontal = 14.dp).width(1.dp).height(16.dp).background(Line))
+                        Box(Modifier.padding(horizontal = 14.dp).width(1.dp).height(16.dp).background(Color.White.copy(alpha = 0.45f)))
                     }
                 }
             }
@@ -57,7 +57,7 @@ fun StatusCorner(weather: Weather?, clock: @Composable () -> Unit, modifier: Mod
         AnimatedVisibility(weather != null, enter = fadeIn(tween(500)), exit = fadeOut(tween(300))) {
             if (weather != null) {
                 val words = listOf(weather.city, weather.sky.words(weather.isDay)).filter { it.isNotBlank() }
-                BasicText(words.joinToString("  ·  "), style = HomeType.hint, maxLines = 1, modifier = Modifier.padding(top = 3.dp))
+                BasicText(words.joinToString("  ·  "), style = HomeType.hint.copy(color = OnPicture), maxLines = 1, modifier = Modifier.padding(top = 3.dp))
             }
         }
     }
