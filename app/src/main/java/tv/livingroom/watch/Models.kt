@@ -31,7 +31,8 @@ data class Profile(
     val hasImage: Boolean
 )
 
-data class PersonCredit(val name: String, val type: String)
+/** Someone in a film's credits. [id] and [imageTag] find their photo through [Library.personUrl]; no tag means no photo. */
+data class PersonCredit(val name: String, val type: String, val id: String = "", val imageTag: String? = null)
 
 data class ChapterMark(val name: String, val startTicks: Long)
 
@@ -527,7 +528,8 @@ private fun JSONArray?.toPeople(): List<PersonCredit> {
             val person = optJSONObject(i) ?: continue
             val name = person.optString("Name")
             if (name.isBlank()) continue
-            add(PersonCredit(name, person.optString("Type")))
+            val tag = if (person.isNull("PrimaryImageTag")) null else person.optString("PrimaryImageTag").takeIf { it.isNotBlank() }
+            add(PersonCredit(name, person.optString("Type"), person.optString("Id"), tag))
         }
     }
 }

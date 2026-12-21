@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -376,9 +377,9 @@ fun StillCard(
     }
 }
 
-/** A person on a movie page: a round badge with their initials, and their name under it. */
+/** A person on a movie page: their photo in a circle (their initials when there is none), and their name under it. */
 @Composable
-fun PersonCircle(name: String, role: String, autoFocus: Boolean = false, onFocus: () -> Unit = {}, onClick: () -> Unit) {
+fun PersonCircle(name: String, role: String, imageUrl: String? = null, autoFocus: Boolean = false, onFocus: () -> Unit = {}, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val scale by animateFloatAsState(if (focused) FocusScale.Tile else 1f, Motion.focus(), label = "person")
@@ -405,10 +406,21 @@ fun PersonCircle(name: String, role: String, autoFocus: Boolean = false, onFocus
                 .size(64.dp)
                 .clip(CircleShape)
                 .background(if (focused) Color.White else tone)
-                .border(1.dp, if (focused) Color.Transparent else Line, CircleShape),
+                .border(if (focused) 3.dp else 1.dp, if (focused) Color.White else Line, CircleShape),
             contentAlignment = Alignment.Center
         ) {
+            // The initials stay underneath, so they show while the photo loads and if it never does.
             Text(initials, style = TvType.title, color = if (focused) OnFocus else Cream)
+            if (imageUrl != null) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    // Portraits are taller than the circle, with the face above the middle.
+                    alignment = BiasAlignment(0f, -0.5f),
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
         Spacer(Modifier.height(8.dp))
         Text(name, style = TvType.small, color = if (focused) Cream else Muted, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)

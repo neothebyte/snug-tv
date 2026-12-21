@@ -248,18 +248,31 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
         return found.optBoolean("none") && System.currentTimeMillis() - found.optLong("at") > RETRY_UNMATCHED_MS
     }
 
-    /** Looks up films with no details yet, four at a time, saving as it goes. */
+    /** Details saved by a Snug from before cast photos: fetched once more to add them. Call with [lock] held. */
+    private fun needsPhotos(film: DriveFilm): Boolean {
+        val found = meta[film.id] ?: return false
+        return !found.optBoolean("none") && found.optInt("tmdb") > 0 && !found.has("photos")
+    }
+
+    /** What TMDB says about [film]: the film it was matched to before, else the best match for its name. */
+    private fun lookUp(film: DriveFilm): JSONObject? {
+        val known = synchronized(lock) { if (needsPhotos(film)) meta[film.id]?.optInt("tmdb") else null }
+        return if (known != null) tmdb.again(known) else tmdb.find(film.title, film.year)
+    }
+
+    /** Looks up films with no details yet, then those missing cast photos, four at a time, saving as it goes. */
     private fun match() {
         if (tmdbKey.isBlank() || keyRejected || !matchingNow.compareAndSet(false, true)) return
         scope.launch {
             try {
-                val todo = synchronized(lock) { films.filter { needsMeta(it) } }
+                val todo = synchronized(lock) { films.filter { needsMeta(it) } + films.filter { needsPhotos(it) } }
                 if (todo.isEmpty()) return@launch
                 publish()
                 var since = 0
                 for (batch in todo.chunked(4)) {
+                    val newFilms = synchronized(lock) { batch.any { needsMeta(it) } }
                     val results = coroutineScope {
-                        batch.map { film -> async { film to runCatching { tmdb.find(film.title, film.year) } } }.awaitAll()
+                        batch.map { film -> async { film to runCatching { lookUp(film) } } }.awaitAll()
                     }
                     if (results.any { it.second.exceptionOrNull() is TmdbKeyException }) {
                         keyRejected = true
@@ -276,7 +289,8 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
                     if (since >= 12) {
                         since = 0
                         saveMap(META, meta)
-                        changes.value++
+                        // Photos alone change nothing on Home, so they don't reload it part-way.
+                        if (newFilms) changes.value++
                     }
                     publish()
                 }
@@ -297,10 +311,13 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
         val mine = state[film.id]
         val name = details?.optString("title")?.takeIf { it.isNotBlank() } ?: film.title
         val runtime = mine?.optLong("d")?.takeIf { it > 0L } ?: ((details?.optInt("runtime") ?: 0) * 600_000_000L)
+        val photos = details?.optJSONObject("photos")
+        fun credit(name: String, type: String) =
+            PersonCredit(name, type, imageTag = photos?.optString(name)?.takeIf { it.isNotBlank() }?.let { "tmdb:$it" })
         val people = buildList {
-            details?.optJSONArray("directors").strings().forEach { add(PersonCredit(it, "Director")) }
-            details?.optJSONArray("cast").strings().forEach { add(PersonCredit(it, "Actor")) }
-            details?.optJSONArray("writers").strings().forEach { add(PersonCredit(it, "Writer")) }
+            details?.optJSONArray("directors").strings().forEach { add(credit(it, "Director")) }
+            details?.optJSONArray("cast").strings().forEach { add(credit(it, "Actor")) }
+            details?.optJSONArray("writers").strings().forEach { add(credit(it, "Writer")) }
         }
         val localPoster = film.poster?.let { relative -> root?.let { "file:" + File(it, relative).path } }
         return Movie(

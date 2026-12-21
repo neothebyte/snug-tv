@@ -25,6 +25,9 @@ class Tmdb(private val http: OkHttpClient, private val key: () -> String) {
         return compact(details(pick.getInt("id")))
     }
 
+    /** The details of a film already matched, by its TMDB number, in the same short form as [find]. */
+    fun again(id: Int): JSONObject = compact(details(id))
+
     private fun search(title: String, year: Int?): List<JSONObject> {
         val query = "query=${encode(title)}&include_adult=false&language=en-US" + (year?.let { "&year=$it" } ?: "")
         val array = get("/search/movie", query).optJSONArray("results") ?: JSONArray()
@@ -57,10 +60,19 @@ class Tmdb(private val http: OkHttpClient, private val key: () -> String) {
         val credits = movie.optJSONObject("credits")
         val castArray = credits?.optJSONArray("cast") ?: JSONArray()
         val crewArray = credits?.optJSONArray("crew") ?: JSONArray()
-        val cast = List(castArray.length()) { castArray.getJSONObject(it) }.sortedBy { it.optInt("order") }.take(14).map { it.optString("name") }
+        val actors = List(castArray.length()) { castArray.getJSONObject(it) }.sortedBy { it.optInt("order") }.take(14)
+        val cast = actors.map { it.optString("name") }
         val crew = List(crewArray.length()) { crewArray.getJSONObject(it) }
         val directors = crew.filter { it.optString("job") == "Director" }.map { it.optString("name") }.distinct()
         val writers = crew.filter { it.optString("job") in setOf("Screenplay", "Writer", "Story") }.map { it.optString("name") }.distinct().take(3)
+        // Photos by name, for the people kept above who have one.
+        val photos = JSONObject()
+        val shown = (directors + writers).toSet()
+        for (person in actors + crew.filter { it.optString("name") in shown }) {
+            val name = person.optString("name")
+            val path = person.optString("profile_path")
+            if (name.isNotBlank() && path.startsWith("/") && !photos.has(name)) photos.put(name, path)
+        }
         val genres = movie.optJSONArray("genres").names()
         val studios = movie.optJSONArray("production_companies").names().take(3)
         val votes = movie.optInt("vote_count")
@@ -82,6 +94,7 @@ class Tmdb(private val http: OkHttpClient, private val key: () -> String) {
             .put("cast", JSONArray(cast))
             .put("directors", JSONArray(directors))
             .put("writers", JSONArray(writers))
+            .put("photos", photos)
             .put("at", System.currentTimeMillis())
     }
 

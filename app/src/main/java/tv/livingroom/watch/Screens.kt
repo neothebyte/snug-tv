@@ -625,6 +625,8 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                         onNext = { if (pages.size > 1) page = (page + 1) % pages.size },
                         play = play
                     )
+                    // Part of the big picture, so it folds away with it when the rows are browsed.
+                    MenuHint(Modifier.align(Alignment.TopStart).padding(top = SafeY))
                     if (pages.size > 1) {
                         Row(
                             Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
@@ -735,6 +737,25 @@ private fun heroPages(feed: HomeFeed, hero: Movie): List<Movie> {
     val pool = feed.shelves.filter { it.title == "Continue watching" || it.title == "Recently added" || it.title == "Unwatched" }
         .flatMap { it.movies }
     return (listOf(hero) + pool).filter { !it.isEpisode || it.id == hero.id }.distinctBy { it.id }.take(5)
+}
+
+/** Shows that the hidden menu is to the left. Only a sign: it can't be focused, and Left opens the menu. */
+@Composable
+private fun MenuHint(modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .height(32.dp)
+            .clip(CircleShape)
+            .background(Glass)
+            .border(1.dp, Line, CircleShape)
+            .padding(start = 11.dp, end = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("‹", style = TvType.button, color = Muted)
+        Image(painterResource(R.drawable.ic_home), null, colorFilter = ColorFilter.tint(Cream), modifier = Modifier.size(16.dp))
+        Text("Home", style = TvType.button, color = Cream)
+    }
 }
 
 /** The words and buttons over the big picture at the top of Home. */
@@ -1351,6 +1372,7 @@ private fun DetailBody(
                             PersonCircle(
                                 person.name,
                                 if (person.type == "Actor") "" else person.type,
+                                imageUrl = vm.api.personUrl(person),
                                 autoFocus = restore == key,
                                 onFocus = { vm.hover(Screen.Person(person.name, person.type)) }
                             ) {

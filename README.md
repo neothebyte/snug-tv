@@ -19,6 +19,8 @@ Snug installs beside the official Jellyfin app: its package is `tv.livingroom.wa
 - Home opens instantly with the last copy kept on disk, then refreshes. Pictures arrive as WebP with BlurHash placeholders, and the next posters and backdrops are fetched ahead.
 - Full movie and TV show grids with sort, an Unwatched filter and Jump to letter, genre tiles, and search by voice (the remote's microphone or Search key) or with an on-screen keyboard, with recent searches.
 - Title logos, format badges (4K, Dolby Vision, HDR10, Atmos, 5.1) and a Trailer button on title pages.
+- Cast and crew with their photos (from Jellyfin or TMDB), or initials for people without one.
+- The menu stays hidden until you press Left; a small Home sign at the top left of the big picture shows where it is.
 - Continue watching also appears on the TV's own home screen (Google TV and Android TV's Play next row).
 - Switch profile keeps each profile signed in on the TV, so switching back needs no password.
 - TV shows: a grid of shows, and a page per show with a Play or Resume button for the next episode, seasons as tabs, and the episode list with progress and watched marks. When an episode ends, the next one starts after a 10-second countdown.
