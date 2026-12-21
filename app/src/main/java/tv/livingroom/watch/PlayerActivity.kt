@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -67,6 +68,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -192,6 +194,8 @@ class PlayerActivity : ComponentActivity() {
     private var skipLabel by mutableStateOf("Skip intro")
     /** Episodes started by the Up next countdown since anyone last pressed the remote. */
     private var autoChain = 0
+    /** Paused for a moment: the controls show the summary under the title. */
+    private var pauseInfo by mutableStateOf(false)
     /** The Up next card is asking "Are you still watching?" instead of counting down. */
     private var asking by mutableStateOf(false)
     /** The video decoder in use, for the Playback info panel. */
@@ -1102,29 +1106,25 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
-    /** The title and summary over a dimmed picture after a moment on pause. */
+    /**
+     * Dims the picture after a moment on pause, and has the controls add the summary under the title
+     * they already show (see [pauseInfo]), so the name is on screen once.
+     */
     @Composable
     private fun PauseInfo() {
         val paused = started && !playing && !loading && panel == null && error == null && upNext == null && endPicks == null
-        var show by remember { mutableStateOf(false) }
         LaunchedEffect(paused) {
             if (!paused) {
-                show = false
+                pauseInfo = false
                 return@LaunchedEffect
             }
             delay(1_200)
-            show = true
+            // Paused by something other than the remote, the controls may still be hidden.
+            showControls()
+            pauseInfo = true
         }
-        AnimatedVisibility(show && paused, enter = fadeIn(tween(400)), exit = fadeOut(tween(200))) {
-            Box(Modifier.fillMaxSize().background(Color(0x99000000))) {
-                Column(Modifier.align(Alignment.CenterStart).fillMaxWidth(0.6f).padding(start = SafeX, bottom = 60.dp)) {
-                    Kicker(kicker.takeIf { movie?.isEpisode == true } ?: "You're watching")
-                    Text(headline, style = TvType.display, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (overview.isNotBlank()) {
-                        Text(overview, style = TvType.body, color = Cream, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
-                    }
-                }
-            }
+        AnimatedVisibility(pauseInfo && paused, enter = fadeIn(tween(400)), exit = fadeOut(tween(200))) {
+            Box(Modifier.fillMaxSize().background(Color(0x99000000)))
         }
     }
 
@@ -1194,7 +1194,7 @@ class PlayerActivity : ComponentActivity() {
                     } else {
                         Text("Starts in $left", style = TvType.small, modifier = Modifier.padding(top = 4.dp))
                         Box(Modifier.padding(top = 6.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.2f))) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth((UP_NEXT_SECONDS - left) / UP_NEXT_SECONDS.toFloat()).background(Color.White))
+                            Box(Modifier.fillMaxHeight().fillMaxWidth((UP_NEXT_SECONDS - left) / UP_NEXT_SECONDS.toFloat()).background(Accent))
                         }
                     }
                     Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1202,7 +1202,7 @@ class PlayerActivity : ComponentActivity() {
                         if (ask) {
                             TvButton("Stop") { finish() }
                         } else {
-                            TvButton(if (ended) "Back" else "Keep watching") {
+                            TvButton(if (ended) "Back" else "Watch credits") {
                                 if (ended) finish() else keepWatching()
                             }
                         }
@@ -1272,7 +1272,12 @@ class PlayerActivity : ComponentActivity() {
                 delay(100)
             }
         }
-        val lift = if (controls || panel != null) 150.dp else 36.dp
+        // Clear of the controls, of the bar while skipping, and of the summary while paused.
+        val lift = when {
+            pauseInfo && panel == null && overview.isNotBlank() -> 220.dp
+            controls || panel != null || seekPreviewMs != null -> 150.dp
+            else -> 36.dp
+        }
         Box(Modifier.fillMaxSize().padding(bottom = lift, start = 80.dp, end = 80.dp), contentAlignment = Alignment.BottomCenter) {
             if (line.isNotBlank()) {
                 Text(
@@ -1298,28 +1303,38 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Skipping with the controls hidden: the same bar as theirs, without the title and buttons. */
     @Composable
     private fun SeekStrip(targetMs: Long) {
-        Box(Modifier.fillMaxSize().padding(horizontal = SafeX, vertical = SafeY), contentAlignment = Alignment.BottomCenter) {
-          Column {
-            SeekThumbnail(targetMs)
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Glass).padding(horizontal = 18.dp, vertical = 12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val delta = targetMs - positionMs
-                    Text(clock(targetMs), style = TvType.title, color = Cream)
-                    Text(
-                        "   ${if (delta >= 0) "+" else "−"}${clock(kotlin.math.abs(delta))}",
-                        style = TvType.body
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(clock(durationMs), style = TvType.body)
-                }
-                Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxSize()) {
+            ControlsShade(Modifier.align(Alignment.BottomCenter))
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = SafeX, vertical = SafeY)) {
+                SeekThumbnail(targetMs)
+                SeekTime(targetMs)
                 ProgressTrack(positionMs, targetMs, focused = true)
+                TimeRow()
             }
-          }
+        }
+    }
+
+    /** The time a skip will land on, and how far that is, over its spot on the bar. */
+    @Composable
+    private fun SeekTime(targetMs: Long) {
+        val delta = targetMs - positionMs
+        val at = (targetMs.toFloat() / durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
+        Row(
+            Modifier.padding(bottom = 4.dp).layout { measurable, constraints ->
+                val label = measurable.measure(constraints.copy(minWidth = 0))
+                val x = (constraints.maxWidth * at - label.width / 2f).toInt().coerceIn(0, (constraints.maxWidth - label.width).coerceAtLeast(0))
+                layout(constraints.maxWidth, label.height) { label.place(x, 0) }
+            },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(clock(targetMs), style = TvType.title, color = Cream)
+            // Once the film has caught up there's no distance left to show.
+            if (kotlin.math.abs(delta) >= 1_000L) {
+                Text("  ${if (delta > 0) "+" else "−"}${clock(kotlin.math.abs(delta))}", style = TvType.body)
+            }
         }
     }
 
@@ -1356,7 +1371,7 @@ class PlayerActivity : ComponentActivity() {
         val col = cell % info.tileWidth
         val row = cell / info.tileWidth
         val aspect = if (info.height > 0) info.width.toFloat() / info.height else 16f / 9f
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
             val thumbHeight = 112.dp
             val thumbWidth = thumbHeight * aspect
             val at = (targetMs.toFloat() / durationMs.coerceAtLeast(1L)).coerceIn(0f, 1f)
@@ -1423,56 +1438,72 @@ class PlayerActivity : ComponentActivity() {
             delay(30)
             runCatching { target.requestFocus() }.onFailure { runCatching { playFocus.requestFocus() } }
         }
-        var iconLabel by remember { mutableStateOf("") }
-        fun named(label: String): (Boolean) -> Unit = { focused ->
-            if (focused) iconLabel = label else if (iconLabel == label) iconLabel = ""
-        }
         Box(Modifier.fillMaxSize()) {
-            Box(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(260.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000))))
-            )
+            ControlsShade(Modifier.align(Alignment.BottomCenter))
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = SafeX, vertical = SafeY)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                     Column(Modifier.weight(1f)) {
-                        if (kicker.isNotBlank()) Kicker(kicker)
+                        // The year makes way for the summary; an episode's show and number stay.
+                        if (kicker.isNotBlank() && (!pauseInfo || movie?.isEpisode == true)) Kicker(kicker)
                         Text(headline.ifBlank { title }, style = TvType.headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (iconLabel.isNotBlank()) {
-                        Text(iconLabel, style = TvType.small, color = Cream, maxLines = 1, modifier = Modifier.padding(end = 14.dp, bottom = 12.dp))
+                        if (pauseInfo && panel == null && overview.isNotBlank()) {
+                            Text(
+                                overview,
+                                style = TvType.body,
+                                color = Cream,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 8.dp).widthIn(max = 500.dp)
+                            )
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val subLabel = subStreams.find { it.index == selectedSub }?.let { shortLabel(it) } ?: "Off"
-                        CircleButton(R.drawable.ic_subs, "Subtitles · $subLabel", focusRequester = subsFocus, onFocus = named("Subtitles · $subLabel")) { openPanel(Panel.Subtitles) }
+                        CircleButton(R.drawable.ic_subs, "Subtitles · $subLabel", labelAbove = true, focusRequester = subsFocus) { openPanel(Panel.Subtitles) }
                         if (audioStreams.size > 1) {
                             val audioLabel = audioStreams.find { it.index == selectedAudio }?.let { shortLabel(it) } ?: ""
-                            CircleButton(R.drawable.ic_audio, "Audio · $audioLabel", focusRequester = audioFocus, onFocus = named("Audio · $audioLabel")) { openPanel(Panel.Audio) }
+                            CircleButton(R.drawable.ic_audio, "Audio · $audioLabel", labelAbove = true, focusRequester = audioFocus) { openPanel(Panel.Audio) }
                         }
-                        if (chapters.size > 1) CircleButton(R.drawable.ic_chapters, "Chapters", focusRequester = chaptersFocus, onFocus = named("Chapters")) { openPanel(Panel.Chapters) }
+                        if (chapters.size > 1) CircleButton(R.drawable.ic_chapters, "Chapters", labelAbove = true, focusRequester = chaptersFocus) { openPanel(Panel.Chapters) }
                         val speedLabel = "Speed · " + if (speed == 1f) "Normal" else "${speed}×"
-                        CircleButton(R.drawable.ic_speed, speedLabel, focusRequester = speedFocus, onFocus = named(speedLabel)) { openPanel(Panel.Speed) }
-                        CircleButton(R.drawable.ic_info, "Playback info", focusRequester = infoFocus, onFocus = named("Playback info")) { openPanel(Panel.Info) }
+                        CircleButton(R.drawable.ic_speed, speedLabel, labelAbove = true, focusRequester = speedFocus) { openPanel(Panel.Speed) }
+                        CircleButton(R.drawable.ic_info, "Playback info", labelAbove = true, focusRequester = infoFocus) { openPanel(Panel.Info) }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
                 Scrubber(playFocus)
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painterResource(if (playing) R.drawable.ic_play else R.drawable.ic_pause),
-                        contentDescription = if (playing) "Playing" else "Paused",
-                        colorFilter = ColorFilter.tint(Cream),
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text("  " + clock(positionMs), style = TvType.body, color = Cream)
-                    Spacer(Modifier.weight(1f))
-                    val left = (durationMs - positionMs).coerceAtLeast(0L)
-                    if (durationMs > 0) Text("Ends at ${endsLabel(left * 10_000L)}", style = TvType.body)
-                    Spacer(Modifier.weight(1f))
-                    Text("−" + clock(left), style = TvType.body)
-                }
+                TimeRow()
             }
+        }
+    }
+
+    /** The dark fade behind the bar at the bottom of the picture. */
+    @Composable
+    private fun ControlsShade(modifier: Modifier) {
+        Box(
+            modifier.fillMaxWidth().height(260.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xD9000000))))
+        )
+    }
+
+    /** Under the bar: where the film is, when it ends and how much is left. */
+    @Composable
+    private fun TimeRow() {
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(
+                painterResource(if (playing) R.drawable.ic_play else R.drawable.ic_pause),
+                contentDescription = if (playing) "Playing" else "Paused",
+                colorFilter = ColorFilter.tint(Cream),
+                modifier = Modifier.size(13.dp)
+            )
+            Text("  " + clock(positionMs), style = TvType.body, color = Cream)
+            Spacer(Modifier.weight(1f))
+            val left = (durationMs - positionMs).coerceAtLeast(0L)
+            if (durationMs > 0) Text("Ends at ${endsLabel(left * 10_000L)}", style = TvType.body)
+            Spacer(Modifier.weight(1f))
+            Text("−" + clock(left), style = TvType.body)
         }
     }
 
@@ -1507,15 +1538,10 @@ class PlayerActivity : ComponentActivity() {
                 .focusRequester(requester)
                 .focusable(interactionSource = interaction)
         ) {
-            seekPreviewMs?.let { if (focused) SeekThumbnail(it) }
-            if (focused) {
-                val preview = seekPreviewMs
-                Text(
-                    if (preview != null) clock(preview) else "◀ ▶  10 s back or ahead  ·  OK to pause",
-                    style = TvType.small,
-                    color = Cream,
-                    modifier = Modifier.padding(bottom = 4.dp)
-                )
+            val preview = seekPreviewMs
+            if (focused && preview != null) {
+                SeekThumbnail(preview)
+                SeekTime(preview)
             }
             ProgressTrack(positionMs, seekPreviewMs, focused)
         }
@@ -1561,14 +1587,22 @@ class PlayerActivity : ComponentActivity() {
                 }
                 LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     itemsIndexed(rows) { index, row ->
-                        PanelRow(row, if (index == start) focus else null)
+                        Column { PanelRow(row, if (index == start) focus else null) }
                     }
                 }
             }
         }
     }
 
-    private class PanelItem(val label: String, val detail: String = "", val selected: Boolean = false, val action: () -> Unit)
+    private class PanelItem(
+        val label: String,
+        val detail: String = "",
+        val selected: Boolean = false,
+        /** For a row that Left and Right change: what it's set to now, and what a step (-1 or 1) does. */
+        val value: String = "",
+        val onStep: ((Int) -> Unit)? = null,
+        val action: () -> Unit
+    )
 
     private fun panelRows(which: Panel): List<PanelItem> = when (which) {
         Panel.Subtitles -> buildList {
@@ -1582,8 +1616,7 @@ class PlayerActivity : ComponentActivity() {
             }
             if (fold) add(PanelItem("Show ${unnamed.size} more tracks", "No language set in the file") { showAllSubs = true })
             if (cues.isNotEmpty()) {
-                add(PanelItem("Show earlier", "Now ${delayText(cueDelayMs)}") { cueDelayMs -= 250; stamp++ })
-                add(PanelItem("Show later", "Now ${delayText(cueDelayMs)}") { cueDelayMs += 250; stamp++ })
+                add(PanelItem("Timing", value = delayText(cueDelayMs), onStep = { cueDelayMs += it * 250L; stamp++ }) {})
             }
             // Online search goes through the Jellyfin server's OpenSubtitles plugin.
             if (!api.local) add(PanelItem("Find more online", SUB_LANGS.find { it.code == store.subtitleLanguage }?.label ?: "") { searchOnline() })
@@ -1630,9 +1663,9 @@ class PlayerActivity : ComponentActivity() {
         val how = when {
             !current.hls && api.local -> PanelItem("Straight from the USB drive", "The box reads the file itself. Nothing is converted.", action = close)
             !current.hls -> PanelItem("Straight from the drive", "The server isn't converting anything.", action = close)
-            reencoding -> PanelItem("Converted by the server", "Hard work for the Pi, capped at 1080p.$because", action = close)
+            reencoding -> PanelItem("Converted by the server", "Hard work for the server, capped at 1080p.$because", action = close)
             current.mode == PlayMode.RemuxAudio -> PanelItem("Sound converted by the server", "The picture is untouched; converting sound is light work.$because", action = close)
-            else -> PanelItem("Repackaged by the server", "Nothing is re-encoded, so this is light work for the Pi.$because", action = close)
+            else -> PanelItem("Repackaged by the server", "Nothing is re-encoded, so this is light work for it.$because", action = close)
         }
         return buildList {
             add(how)
@@ -1674,9 +1707,21 @@ class PlayerActivity : ComponentActivity() {
     private fun PanelRow(row: PanelItem, requester: FocusRequester?) {
         val interaction = remember { MutableInteractionSource() }
         val focused by interaction.collectIsFocusedAsState()
+        val step = row.onStep
+        // A thin line sets it apart from the list of things to pick above it.
+        if (step != null) Box(Modifier.padding(horizontal = 14.dp, vertical = 5.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.12f)))
         Row(
             Modifier
                 .fillMaxWidth()
+                .onKeyEvent { event ->
+                    if (step == null || event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    when (event.key) {
+                        Key.DirectionLeft -> step(-1)
+                        Key.DirectionRight -> step(1)
+                        else -> return@onKeyEvent false
+                    }
+                    true
+                }
                 .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (focused) Color.White else Color.Transparent)
@@ -1686,7 +1731,14 @@ class PlayerActivity : ComponentActivity() {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(Modifier.width(18.dp)) {
-                if (row.selected) Text("✓", style = TvType.button, color = if (focused) OnFocus else Cream)
+                if (row.selected) {
+                    Image(
+                        painterResource(R.drawable.ic_check),
+                        contentDescription = "Selected",
+                        colorFilter = ColorFilter.tint(if (focused) OnFocus else Cream),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
             Column(Modifier.weight(1f)) {
                 Text(row.label, style = TvType.button, color = if (focused) OnFocus else Cream, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1694,6 +1746,7 @@ class PlayerActivity : ComponentActivity() {
                     Text(row.detail, style = TvType.small, color = if (focused) Color(0xFF444444) else Muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (step != null) Text("‹  ${row.value}  ›", style = TvType.button, color = if (focused) OnFocus else Muted, maxLines = 1)
         }
     }
 

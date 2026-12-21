@@ -28,8 +28,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -50,9 +53,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -61,11 +69,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import java.util.Date
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import android.text.format.DateUtils
 import androidx.compose.animation.AnimatedVisibility
@@ -84,6 +96,7 @@ import tv.livingroom.ui.drawFocusGlow
 import tv.livingroom.ui.rememberBlurHashPainter
 
 private const val COLUMNS = 5
+private const val SHELF_CARDS = 6
 private val TileGap = 22.dp
 // Where the first row of apps sits, under the top shelf.
 private val GridTop = 318.dp
@@ -96,7 +109,7 @@ private val CameraWidth = 208.dp
 
 /**
  * The home screen: a top shelf for the focused app, and the apps in rows of five underneath, like Apple TV.
- * Long-press OK (or press Menu) on an app to move it; arrows move it, OK puts it down.
+ * Long-press OK (or press Menu) on an app to move it; arrows move it, OK puts it down, Back puts it back.
  */
 @Composable
 fun HomeScreen(
@@ -127,6 +140,22 @@ fun HomeScreen(
     var moving by remember { mutableStateOf<String?>(null) }
     // While an app is being moved, the box's own list changes (an install, say) must not jump it around.
     LaunchedEffect(apps) { if (moving == null) order = apps }
+    // The order to go back to when a move is given up, and the list it came from.
+    var before by remember { mutableStateOf(apps) }
+    var listBefore by remember { mutableStateOf(apps) }
+    var refocus by remember { mutableStateOf<String?>(null) }
+    fun startMove(key: String) {
+        before = order
+        listBefore = apps
+        moving = key
+    }
+    fun cancelMove() {
+        val key = moving ?: return
+        // An app installed or removed meanwhile means the old order no longer fits.
+        order = if (apps === listBefore) before else apps
+        refocus = key
+        moving = null
+    }
 
     val requesters = remember { mutableMapOf<String, FocusRequester>() }
     fun requester(key: String) = requesters.getOrPut(key) { FocusRequester() }
@@ -143,15 +172,20 @@ fun HomeScreen(
     // Start on the first app, and come back to it when Home is pressed on the home screen.
     LaunchedEffect(resetSignal, order.isNotEmpty()) {
         val first = order.firstOrNull() ?: return@LaunchedEffect
-        moving = null
+        if (moving != null) {
+            cancelMove()
+            refocus = order.firstOrNull()?.key
+            return@LaunchedEffect
+        }
         withFrameNanos { }
         runCatching { requester(first.key).requestFocus() }
     }
     // A moved app is a new tile in its new row: give it focus back.
     LaunchedEffect(order, moving) {
-        val key = moving ?: return@LaunchedEffect
+        val key = moving ?: refocus ?: return@LaunchedEffect
         withFrameNanos { }
         runCatching { requester(key).requestFocus() }
+        refocus = null
     }
 
     val scroll by animateDpAsState(
@@ -228,7 +262,7 @@ fun HomeScreen(
                                         }
                                     }
                                 },
-                                onStartMove = { moving = app.key },
+                                onStartMove = { startMove(app.key) },
                                 onMove = { step ->
                                     val from = order.indexOfFirst { it.key == app.key }
                                     val to = (from + step).coerceIn(0, order.lastIndex)
@@ -239,7 +273,8 @@ fun HomeScreen(
                                 onEndMove = {
                                     moving = null
                                     onReorder(order)
-                                }
+                                },
+                                onCancelMove = { cancelMove() }
                             )
                         }
                     }
@@ -273,7 +308,7 @@ fun HomeScreen(
 
         if (moving != null) {
             BasicText(
-                "Use the arrows to move it, then press OK",
+                "Move it with the arrows. OK keeps it there, Back puts it back.",
                 style = HomeType.hint,
                 modifier = HintPill.align(Alignment.TopStart)
             )
@@ -302,7 +337,7 @@ fun HomeScreen(
         ) { choice ->
             options = null
             when (choice) {
-                "Move" -> moving = app.key
+                "Move" -> startMove(app.key)
                 "Hide from home screen" -> onHide(app)
                 "App info" -> onAppInfo(app)
             }
@@ -344,8 +379,11 @@ private fun ChoiceDialog(title: String, choices: List<String>, note: String = ""
             BasicText(title, style = HomeType.hero.copy(fontSize = HomeType.clock.fontSize), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (note.isNotBlank()) BasicText(note, style = HomeType.hint)
             Spacer(Modifier.height(6.dp))
-            choices.forEachIndexed { i, choice ->
-                ChoiceRow(choice, if (i == 0) first else null) { onPick(choice) }
+            // A long list, such as many hidden apps, scrolls inside the panel.
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                choices.forEachIndexed { i, choice ->
+                    ChoiceRow(choice, if (i == 0) first else null) { onPick(choice) }
+                }
             }
         }
     }
@@ -392,35 +430,40 @@ private fun NetworkMark(state: NetworkState) {
     Image(
         painterResource(icon),
         contentDescription = null,
-        colorFilter = ColorFilter.tint(if (state == NetworkState.Offline) Accent else Muted),
+        colorFilter = ColorFilter.tint(if (state == NetworkState.Offline) Accent else Cream),
         modifier = Modifier.size(18.dp)
     )
 }
 
 /**
  * The ambient screen after a few idle minutes: Snug's pictures from the shelf, slowly fading one into the
- * next, with the time. Just the time over the dark page when Snug has nothing to show.
+ * next, with the time. Just the time over the dark page when Snug has nothing to show. The time changes
+ * corners with every picture, so it never sits in one spot long enough to mark the screen.
  */
 @Composable
 private fun Ambient(shelf: List<ShelfItem>) {
     val pictures = remember(shelf) { shelf.mapNotNull { it.image }.distinct().shuffled() }
-    var index by remember { mutableStateOf(0) }
+    var turn by remember { mutableStateOf(0) }
     LaunchedEffect(pictures) {
-        while (pictures.size > 1) {
-            delay(12_000)
-            index = (index + 1) % pictures.size
+        while (true) {
+            delay(if (pictures.size > 1) 12_000L else 60_000L)
+            turn++
         }
     }
     Box(Modifier.fillMaxSize().background(Ink)) {
         val context = LocalContext.current
-        Crossfade(pictures.getOrNull(index), animationSpec = tween(2_000), label = "ambient") { url ->
-            if (url != null) {
-                val request = remember(url) { ImageRequest.Builder(context).data(url).allowRgb565(true).build() }
-                AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Crossfade(turn, animationSpec = tween(2_000), label = "ambient") { shown ->
+            Box(Modifier.fillMaxSize()) {
+                val url = if (pictures.isEmpty()) null else pictures[shown % pictures.size]
+                if (url != null) {
+                    val request = remember(url) { ImageRequest.Builder(context).data(url).allowRgb565(true).build() }
+                    AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                }
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0xCC07080C))))
+                val corner = if (shown % 2 == 0) Alignment.BottomStart else Alignment.BottomEnd
+                Clock(Modifier.align(corner).padding(horizontal = SafeX, vertical = SafeY), HomeType.saverClock)
             }
         }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0xCC07080C))))
-        Clock(Modifier.align(Alignment.BottomStart).padding(start = SafeX, bottom = SafeY), HomeType.saverClock)
     }
 }
 
@@ -441,15 +484,45 @@ private fun ShelfBackdrop(owner: TvApp?, item: ShelfItem?, modifier: Modifier) {
                 placeholder = rememberBlurHashPainter(item.hash, BlankPainter, width = 32, height = 18),
                 modifier = Modifier.fillMaxSize()
             )
-            // One gradient does both jobs: keeps the title readable and fades the picture into the page.
+            // Fades the picture into the page, and darkens it behind the title and the clock so they can
+            // be read on a bright one. Painted once into a small picture, so it's still a single layer.
             Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(0f to Color(0x4007080C), 0.55f to Color(0x9907080C), 1f to Ink)
-                )
+                Modifier.fillMaxSize().drawWithCache {
+                    val scrim = bakeScrim(size, 1.dp.toPx())
+                    val target = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                    onDrawBehind { drawImage(scrim, dstSize = target, filterQuality = FilterQuality.Low) }
+                }
             )
         } else {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to tint, 1f to Ink)))
         }
+    }
+}
+
+/** The dark layer over the shelf's picture, at a quarter of [size]; it's soft enough to stretch back up. */
+private fun bakeScrim(size: Size, dp: Float): ImageBitmap {
+    val width = (size.width / 4f).roundToInt().coerceAtLeast(1)
+    val height = (size.height / 4f).roundToInt().coerceAtLeast(1)
+    val bitmap = ImageBitmap(width, height)
+    val k = dp / 4f
+    val full = Size(width.toFloat(), height.toFloat())
+    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(bitmap), full) {
+        drawRect(Brush.verticalGradient(0f to Color(0x4007080C), 0.55f to Color(0x9907080C), 1f to Ink))
+        // A soft oval behind the title and what's written around it, and a flatter one behind the clock.
+        shade(Offset(60f * k, 190f * k), 620f * k, 300f * k, Color(0xCC07080C))
+        shade(Offset(width - 100f * k, 30f * k), 420f * k, 130f * k, Color(0xDB07080C))
+    }
+    return bitmap
+}
+
+/** An oval that's darkest at [center] and gone at its edge, [across] and [down] away from it. */
+private fun DrawScope.shade(center: Offset, across: Float, down: Float, color: Color) {
+    scale(1f, down / across, center) {
+        drawCircle(
+            Brush.radialGradient(0f to color, 0.5f to Color(0x8C07080C), 1f to Color(0x0007080C), center = center, radius = across),
+            radius = across,
+            center = center
+        )
     }
 }
 
@@ -470,22 +543,25 @@ private fun ShelfFront(
         if (hero != null) {
             BasicText(
                 if (hero.kind == "new") "NEW IN YOUR LIBRARY" else if (hero.progress > 0f) "CONTINUE WATCHING" else "UP NEXT",
-                style = HomeType.kicker,
+                style = HomeType.kicker.copy(color = OnPicture),
                 modifier = Modifier.padding(bottom = 6.dp)
             )
             Box(Modifier.padding(end = titleEnd)) { ShelfTitle(hero) }
             if (hero.subtitle.isNotBlank()) {
-                BasicText(hero.subtitle, style = HomeType.heroSub, maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+                BasicText(hero.subtitle, style = HomeType.heroSub.copy(color = OnPicture), maxLines = 1, modifier = Modifier.padding(top = 4.dp))
             }
             Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                shelf.take(6).forEachIndexed { i, item ->
+                // Six to a row, so the last one ends where the apps underneath do.
+                val cards = shelf.take(SHELF_CARDS)
+                cards.forEachIndexed { i, item ->
                     ShelfCard(
                         item = item,
-                        modifier = Modifier.focusProperties { down = snugRequester },
+                        modifier = Modifier.weight(1f).focusProperties { down = snugRequester },
                         onFocused = { onCardFocus(i) },
                         onClick = { onOpenItem(item) }
                     )
                 }
+                repeat(SHELF_CARDS - cards.size) { Spacer(Modifier.weight(1f)) }
             }
         } else if (owner != null) {
             BasicText(owner.label, style = HomeType.hero, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = titleEnd))
@@ -523,7 +599,6 @@ private fun ShelfCard(item: ShelfItem, modifier: Modifier, onFocused: () -> Unit
     val scale by animateFloatAsState(if (focused) FocusScale.Card else 1f, Motion.focus(), label = "card")
     Box(
         modifier
-            .width(124.dp)
             .aspectRatio(16f / 9f)
             .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused() }
             .onPreviewKeyEvent { e ->
@@ -570,7 +645,8 @@ private fun AppTile(
     onOptions: () -> Unit,
     onStartMove: () -> Unit,
     onMove: (Int) -> Unit,
-    onEndMove: () -> Unit
+    onEndMove: () -> Unit,
+    onCancelMove: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     // OK held down: the release that ends a long press must not also open the app.
@@ -623,7 +699,7 @@ private fun AppTile(
                             true
                         }
                         moving && code == AndroidKeyEvent.KEYCODE_BACK -> {
-                            if (e.type == KeyEventType.KeyUp) onEndMove()
+                            if (e.type == KeyEventType.KeyUp) onCancelMove()
                             true
                         }
                         else -> false

@@ -52,6 +52,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
@@ -172,12 +178,19 @@ fun TvButton(
     selected: Boolean = false,
     focusRequester: FocusRequester? = null,
     large: Boolean = false,
+    /** Off for a button as wide as its panel, which would swell past the panel's padding. */
+    grow: Boolean = true,
+    /** Takes focus as soon as it's on screen. */
+    autoFocus: Boolean = false,
     onFocus: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    val scale by animateFloatAsState(if (focused) FocusScale.Button else 1f, Motion.focus(), label = "button")
+    val scale by animateFloatAsState(if (focused && grow) FocusScale.Button else 1f, Motion.focus(), label = "button")
+    val own = remember { FocusRequester() }
+    val requester = focusRequester ?: own
+    LaunchedEffect(autoFocus) { if (autoFocus) runCatching { requester.requestFocus() } }
     // The main action wears the logo's amber, so it reads as the thing to press even before it has focus.
     val background = when {
         focused -> Color.White
@@ -188,7 +201,7 @@ fun TvButton(
     val content = if (focused || primary) OnFocus else Cream
     Row(
         modifier
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .focusRequester(requester)
             .onFocusChanged { if (it.isFocused) onFocus() }
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .heightIn(min = if (large) 40.dp else 34.dp)
@@ -221,7 +234,8 @@ private val Pill = RoundedCornerShape(percent = 50)
 
 /**
  * A round button with only an icon, like the secondary actions on a movie page. Its name is
- * spoken by TalkBack and shown by the screen beside it while it has focus (see [onFocus]).
+ * spoken by TalkBack and shown right under it while it has focus, or over it with [labelAbove].
+ * The name takes no room in the layout, so the screen leaves [CircleLabelRoom] free for it.
  */
 @Composable
 fun CircleButton(
@@ -230,8 +244,9 @@ fun CircleButton(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     size: Dp = 40.dp,
+    labelAbove: Boolean = false,
     focusRequester: FocusRequester? = null,
-    onFocus: (Boolean) -> Unit = {},
+    onFocus: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
@@ -242,21 +257,45 @@ fun CircleButton(
         selected -> Accent
         else -> Cream
     }
-    Box(
-        modifier
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { onFocus(it.isFocused) }
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .size(size)
-            .clip(CircleShape)
-            .background(if (focused) Color.White else Color(0x99282A34))
-            .border(1.dp, if (focused) Color.Transparent else Line, CircleShape)
-            .clickable(interaction, indication = null, onClickLabel = label, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Image(painterResource(icon), contentDescription = label, colorFilter = ColorFilter.tint(tint), modifier = Modifier.size(size * 0.45f))
+    Box {
+        Box(
+            modifier
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .onFocusChanged { if (it.isFocused) onFocus() }
+                .graphicsLayer { scaleX = scale; scaleY = scale }
+                .size(size)
+                .clip(CircleShape)
+                .background(if (focused) Color.White else Color(0x99282A34))
+                .border(1.dp, if (focused) Color.Transparent else Line, CircleShape)
+                .clickable(interaction, indication = null, onClickLabel = label, onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(painterResource(icon), contentDescription = label, colorFilter = ColorFilter.tint(tint), modifier = Modifier.size(size * 0.45f))
+        }
+        if (focused) {
+            Text(
+                label,
+                style = TvType.small.copy(fontWeight = FontWeight.SemiBold),
+                color = Cream,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(if (labelAbove) Alignment.TopCenter else Alignment.BottomCenter)
+                    // The button already says its name.
+                    .clearAndSetSemantics { }
+                    // Centred on the button at its own width, without widening the row.
+                    .layout { measurable, _ ->
+                        val text = measurable.measure(Constraints(maxWidth = 220.dp.roundToPx()))
+                        val gap = 6.dp.roundToPx()
+                        layout(0, 0) { text.place(-text.width / 2, if (labelAbove) -text.height - gap else gap) }
+                    }
+            )
+        }
     }
 }
+
+/** What a row of [CircleButton]s keeps free under itself for the focused one's name. */
+val CircleLabelRoom = 22.dp
 
 /**
  * A wide 16:9 card with the film's backdrop, its name and how far through it is: the Continue
@@ -321,9 +360,7 @@ fun StillCard(
                 Text(movie.cardTitle, style = TvType.button, color = Cream, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (movie.progress > 0.02f) {
                     Spacer(Modifier.height(5.dp))
-                    Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.3f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(movie.progress.coerceIn(0f, 1f)).background(Cream))
-                    }
+                    ProgressBar(movie.progress, track = Color.White.copy(alpha = 0.3f))
                 }
             }
         }
@@ -341,10 +378,14 @@ fun StillCard(
 
 /** A person on a movie page: a round badge with their initials, and their name under it. */
 @Composable
-fun PersonCircle(name: String, role: String, onFocus: () -> Unit = {}, onClick: () -> Unit) {
+fun PersonCircle(name: String, role: String, autoFocus: Boolean = false, onFocus: () -> Unit = {}, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val scale by animateFloatAsState(if (focused) FocusScale.Tile else 1f, Motion.focus(), label = "person")
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) runCatching { requester.requestFocus() }
+    }
     val initials = name.split(' ').filter { it.isNotBlank() }.let { parts ->
         (parts.firstOrNull()?.take(1).orEmpty() + if (parts.size > 1) parts.last().take(1) else "").uppercase()
     }
@@ -353,6 +394,7 @@ fun PersonCircle(name: String, role: String, onFocus: () -> Unit = {}, onClick: 
     Column(
         Modifier
             .width(84.dp)
+            .focusRequester(requester)
             .onFocusChanged { if (it.isFocused) onFocus() }
             .clickable(interaction, indication = null, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -439,8 +481,8 @@ fun PosterCard(
                 ProgressBar(movie.progress, Modifier.align(Alignment.BottomCenter).padding(horizontal = 8.dp, vertical = 7.dp))
             }
             Row(Modifier.align(Alignment.TopEnd).padding(5.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (movie.favorite) Badge("♥")
-                if (movie.played) Badge("✓")
+                if (movie.favorite) Badge(R.drawable.ic_heart, Accent)
+                if (movie.played) Badge(R.drawable.ic_check)
             }
         }
         if (showTitle) {
@@ -463,19 +505,22 @@ private val InkPainter = ColorPainter(Ink)
 val PosterBlank = Palette.Blank
 val PosterBlankPainter = ColorPainter(PosterBlank)
 
-/** How far through a title someone is: a thin amber bar on a dark track. */
+/** How far through a title someone is: a thin amber bar. Its track is dark on a picture; on the page use [PageTrack]. */
 @Composable
-fun ProgressBar(progress: Float, modifier: Modifier = Modifier) {
+fun ProgressBar(progress: Float, modifier: Modifier = Modifier, track: Color = Color.Black.copy(alpha = 0.5f)) {
     Box(
         modifier
             .fillMaxWidth()
             .height(3.dp)
             .clip(RoundedCornerShape(2.dp))
-            .background(Color.Black.copy(alpha = 0.5f))
+            .background(track)
     ) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0f, 1f)).background(Accent))
     }
 }
+
+/** A progress bar's track straight on the dark page, where a black one can't be seen. */
+val PageTrack = Color.White.copy(alpha = 0.22f)
 
 /** A small outlined label, like "4K" or "PG-13". */
 @Composable
@@ -486,34 +531,14 @@ fun Badges(labels: List<String>) {
     }
 }
 
-/**
- * A shimmerless placeholder in the shape of what's coming: rows of blank posters, so the page
- * doesn't jump when the real ones arrive. Static on purpose; a moving shimmer costs weak TV GPUs frames.
- */
+/** A round mark on a picture: a favorite, or something already watched. */
 @Composable
-fun SkeletonRows(rows: Int = 2, perRow: Int = 7, posterWidth: Dp = 108.dp) {
-    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        repeat(rows) {
-            Column {
-                Box(Modifier.width(140.dp).height(14.dp).clip(RoundedCornerShape(4.dp)).background(PosterBlank))
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    repeat(perRow) {
-                        Box(Modifier.width(posterWidth).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)).background(PosterBlank))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Badge(text: String) {
+fun Badge(icon: Int, tint: Color = Cream, modifier: Modifier = Modifier) {
     Box(
-        Modifier.size(18.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.62f)),
+        modifier.size(18.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.62f)),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, style = TvType.small, color = Cream)
+        Image(painterResource(icon), contentDescription = null, colorFilter = ColorFilter.tint(tint), modifier = Modifier.size(11.dp))
     }
 }
 
@@ -592,29 +617,74 @@ fun RailItem(
     }
 }
 
+/**
+ * One setting. [on] draws a switch instead of the value, and [opens] adds the arrow of a row that
+ * leads somewhere else; a row with neither steps through its values. [help] shows to the right of
+ * the row while it has focus.
+ */
 @Composable
 fun SettingRow(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
+    on: Boolean? = null,
+    opens: Boolean = false,
+    help: String = "",
     focusRequester: FocusRequester? = null,
     onClick: () -> Unit
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
-    Row(
-        modifier
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .width(520.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (focused) Color.White else Color.White.copy(alpha = 0.06f))
-            .clickable(interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically
+    Box(modifier) {
+        Row(
+            Modifier
+                .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+                .width(SettingWidth)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (focused) Color.White else Color.White.copy(alpha = 0.06f))
+                .clickable(interaction, indication = null, onClick = onClick)
+                .semantics { if (on != null) stateDescription = value }
+                .padding(horizontal = 16.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, style = TvType.button, color = if (focused) OnFocus else Cream, modifier = Modifier.weight(1f))
+            if (on != null) {
+                Switch(on, focused)
+            } else {
+                Text(value, style = TvType.body, color = if (focused) Color(0xFF333333) else Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (opens) Text("  ›", style = TvType.button, color = if (focused) OnFocus else Faint)
+        }
+        if (focused && help.isNotBlank()) {
+            Column(
+                // Level with the row's middle, in the empty right side of the page, taking no room in the list.
+                Modifier.align(Alignment.CenterEnd).layout { measurable, _ ->
+                    val text = measurable.measure(Constraints(maxWidth = 290.dp.roundToPx()))
+                    layout(0, 0) { text.place(40.dp.roundToPx(), -text.height / 2) }
+                }
+            ) {
+                Text(label, style = TvType.title)
+                Text(help, style = TvType.body, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
+    }
+}
+
+private val SettingWidth = 520.dp
+
+/** A plain on/off switch, drawn only: the row it sits in takes the press. */
+@Composable
+private fun Switch(on: Boolean, focused: Boolean) {
+    val track = when {
+        on -> Accent
+        focused -> Color(0xFFB9B9BD)
+        else -> PageTrack
+    }
+    Box(
+        Modifier.size(width = 36.dp, height = 20.dp).clip(CircleShape).background(track).padding(2.dp),
+        contentAlignment = if (on) Alignment.CenterEnd else Alignment.CenterStart
     ) {
-        Text(label, style = TvType.button, color = if (focused) OnFocus else Cream, modifier = Modifier.weight(1f))
-        Text(value, style = TvType.body, color = if (focused) Color(0xFF333333) else Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("  ›", style = TvType.button, color = if (focused) OnFocus else Faint)
+        Box(Modifier.size(16.dp).clip(CircleShape).background(if (on) OnFocus else Color.White))
     }
 }
 
@@ -690,6 +760,7 @@ fun PickerDialog(
     title: String,
     options: List<String>,
     selected: Int,
+    note: String = "",
     onDismiss: () -> Unit,
     onPick: (Int) -> Unit
 ) {
@@ -705,13 +776,16 @@ fun PickerDialog(
                 .border(1.dp, Line, RoundedCornerShape(22.dp))
                 .padding(20.dp)
         ) {
-            Text(title, style = TvType.headline, modifier = Modifier.padding(bottom = 12.dp))
+            Text(title, style = TvType.headline)
+            if (note.isNotBlank()) Text(note, style = TvType.body, modifier = Modifier.padding(top = 6.dp))
+            Spacer(Modifier.height(if (note.isBlank()) 12.dp else 16.dp))
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 itemsIndexed(options) { index, option ->
                     TvButton(
                         option,
                         Modifier.fillMaxWidth(),
                         selected = index == selected,
+                        grow = false,
                         focusRequester = if (index == selected.coerceAtLeast(0)) first else null
                     ) { onPick(index) }
                 }

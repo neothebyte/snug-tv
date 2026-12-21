@@ -1,6 +1,7 @@
 package tv.livingroom.watch
 
 import android.content.Intent
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -583,15 +584,22 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
         vm.homeInRows = !heroFocused
         if (heroFocused) vm.featuredId = current.id
     }
-    // Moves on by itself every few seconds while it has focus and nobody presses anything.
-    LaunchedEffect(page, heroFocused, pages.size) {
-        if (!heroFocused || pages.size < 2) return@LaunchedEffect
-        delay(HERO_PAGE_MS)
+    var playFocused by remember { mutableStateOf(false) }
+    // Moves on by itself only while Play has focus, and only after a full quiet spell since the last
+    // key press, so the film never changes under someone who is about to press something.
+    LaunchedEffect(page, playFocused, pages.size) {
+        if (!playFocused || pages.size < 2) return@LaunchedEffect
+        val shownAt = SystemClock.uptimeMillis()
+        while (true) {
+            val quiet = SystemClock.uptimeMillis() - maxOf(shownAt, vm.lastInput)
+            if (quiet >= HERO_PAGE_MS) break
+            delay(HERO_PAGE_MS - quiet)
+        }
         page = (page + 1) % pages.size
     }
     val focusManager = LocalFocusManager.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val heroHeight = maxHeight * 0.76f
+        val heroHeight = maxHeight * HERO_SHARE
         // Read only while measuring, so folding the picture away re-measures this box each frame
         // instead of recomposing the whole of Home.
         val height = animateDpAsState(if (heroFocused) heroHeight else 0.dp, Motion.slide(), label = "hero")
@@ -613,6 +621,7 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                         resume = current.positionTicks > 0,
                         playFocus = playFocus,
                         onFocus = { heroFocused = true },
+                        onPlayFocus = { playFocused = it },
                         onNext = { if (pages.size > 1) page = (page + 1) % pages.size },
                         play = play
                     )
@@ -698,8 +707,9 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                                     }
                                     if (shelf.genre != null) {
                                         item(key = "more") {
-                                            TvButton("See all", Modifier.padding(top = 60.dp), onFocus = { heroFocused = false }) {
-                                                vm.rememberFocus("home/${shelf.title}/more")
+                                            val key = "home/${shelf.title}/more"
+                                            TvButton("See all", Modifier.padding(top = 60.dp), autoFocus = restore == key, onFocus = { heroFocused = false }) {
+                                                vm.rememberFocus(key)
                                                 vm.seedGenre(shelf.genre, shelf.movies)
                                                 vm.open(Screen.Genre(shelf.genre))
                                             }
@@ -717,6 +727,9 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
 
 private const val HERO_PAGE_MS = 9_000L
 
+/** How much of the screen the big picture's words get before the first row peeks in. */
+private const val HERO_SHARE = 0.76f
+
 /** The films the top of Home pages through: the main one, then others being watched or new, five at most. */
 private fun heroPages(feed: HomeFeed, hero: Movie): List<Movie> {
     val pool = feed.shelves.filter { it.title == "Continue watching" || it.title == "Recently added" || it.title == "Unwatched" }
@@ -732,10 +745,10 @@ private fun HeroInfo(
     resume: Boolean,
     playFocus: FocusRequester,
     onFocus: () -> Unit,
+    onPlayFocus: (Boolean) -> Unit,
     onNext: () -> Unit,
     play: (String, Boolean) -> Unit
 ) {
-    var circleLabel by remember { mutableStateOf("") }
     Column(
         Modifier.fillMaxWidth(0.56f).fillMaxHeight().padding(bottom = 34.dp),
         verticalArrangement = Arrangement.Bottom
@@ -758,6 +771,7 @@ private fun HeroInfo(
         ) {
             TvButton(
                 if (resume) "Resume" else "Play",
+                Modifier.onFocusChanged { onPlayFocus(it.isFocused) },
                 icon = R.drawable.ic_play,
                 primary = true,
                 large = true,
@@ -766,7 +780,7 @@ private fun HeroInfo(
             ) { play(movie.id, false) }
             if (resume && movie.runtimeTicks > 0) {
                 Column(Modifier.width(110.dp)) {
-                    ProgressBar(movie.progress)
+                    ProgressBar(movie.progress, track = PageTrack)
                     Text(
                         "${runtimeLabel((movie.runtimeTicks - movie.positionTicks).coerceAtLeast(0L))} left",
                         style = TvType.small,
@@ -774,12 +788,12 @@ private fun HeroInfo(
                     )
                 }
             }
-            CircleButton(R.drawable.ic_info, "Details", onFocus = { if (it) { onFocus(); circleLabel = "Details" } else circleLabel = "" }) {
+            CircleButton(R.drawable.ic_info, "Details", onFocus = onFocus) {
                 vm.rememberFocus("actions")
                 vm.openItem(movie)
             }
             CircleButton(
-                R.drawable.ic_forward,
+                R.drawable.ic_shuffle,
                 "Surprise me",
                 modifier = Modifier.onKeyEvent { event ->
                     // Right from the last button turns the page.
@@ -788,11 +802,15 @@ private fun HeroInfo(
                         true
                     } else false
                 },
-                onFocus = { if (it) { onFocus(); circleLabel = "Surprise me" } else circleLabel = "" }
+                onFocus = onFocus
             ) { vm.surprise(play) }
-            if (circleLabel.isNotBlank()) Text(circleLabel, style = TvType.small, color = Cream)
         }
     }
+}
+
+@Composable
+private fun Blank(width: Dp, height: Dp, corner: Dp = 5.dp) {
+    Box(Modifier.width(width).height(height).clip(RoundedCornerShape(corner)).background(PosterBlank))
 }
 
 @Composable
@@ -801,12 +819,24 @@ private fun EmptyLibrary(vm: AppModel) {
         if (vm.busy) {
             // The shape of Home, so nothing jumps when the library arrives. Only the very first start
             // shows this: after that the last Home is kept on disk and shows at once.
-            Column(Modifier.fillMaxSize().padding(top = SafeY + 60.dp)) {
-                Box(Modifier.width(320.dp).height(34.dp).clip(RoundedCornerShape(6.dp)).background(PosterBlank))
+            Column(Modifier.fillMaxWidth().fillMaxHeight(HERO_SHARE).padding(bottom = 34.dp), verticalArrangement = Arrangement.Bottom) {
+                Blank(320.dp, 34.dp)
                 Spacer(Modifier.height(12.dp))
-                Box(Modifier.width(220.dp).height(14.dp).clip(RoundedCornerShape(4.dp)).background(PosterBlank))
-                Spacer(Modifier.height(40.dp))
-                SkeletonRows()
+                Blank(220.dp, 14.dp)
+                Spacer(Modifier.height(12.dp))
+                Blank(440.dp, 14.dp)
+                Spacer(Modifier.height(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Blank(96.dp, 40.dp, 20.dp)
+                    repeat(2) { Blank(40.dp, 40.dp, 20.dp) }
+                }
+            }
+            Column(Modifier.padding(top = 6.dp, start = 2.dp)) {
+                Blank(140.dp, 16.dp)
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    repeat(4) { Box(Modifier.width(200.dp).height(112.dp).clip(RoundedCornerShape(12.dp)).background(PosterBlank)) }
+                }
             }
             return
         }
@@ -897,7 +927,7 @@ private fun GridScreen(vm: AppModel, title: String, kicker: String = "", tools: 
                 when {
                     list.failed -> Column {
                         Text("These ${noun}s didn't load.", style = TvType.title)
-                        TvButton("Try again", Modifier.padding(top = 12.dp)) { vm.retry(list) }
+                        TvButton("Try again", Modifier.padding(top = 12.dp), autoFocus = true) { vm.retry(list) }
                     }
                     !list.loaded -> CircularProgressIndicator(color = Cream, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
                     else -> Text(if (noun == "show") "No TV shows are in the library." else if (vm.libraryEmpty) "No movies are in the library." else "Nothing here.", style = TvType.title)
@@ -1108,7 +1138,7 @@ private fun GenresScreen(vm: AppModel) {
                 } else {
                     Column {
                         Text(if (vm.genreStats == null) "Genres didn't load." else "No genres yet.", style = TvType.title)
-                        if (vm.genreStats == null) TvButton("Try again", Modifier.padding(top = 12.dp)) { vm.loadGenres() }
+                        if (vm.genreStats == null) TvButton("Try again", Modifier.padding(top = 12.dp), autoFocus = true) { vm.loadGenres() }
                     }
                 }
             }
@@ -1259,12 +1289,8 @@ private fun DetailBody(
                     if (directors.isNotBlank()) Text("Director $directors", style = TvType.small, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(18.dp))
-                // One white pill for the main thing, round buttons for the rest; the focused round
-                // button's name shows beside them, so they stay small without being a guessing game.
-                var circleLabel by remember { mutableStateOf("") }
-                fun named(label: String): (Boolean) -> Unit = { focused ->
-                    if (focused) circleLabel = label else if (circleLabel == label) circleLabel = ""
-                }
+                // One amber pill for the main thing, round buttons for the rest; the focused round
+                // button's name shows under it, so they stay small without being a guessing game.
                 Row(
                     Modifier.focusRestorer().focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1278,12 +1304,12 @@ private fun DetailBody(
                         large = true,
                         focusRequester = playFocus
                     ) { play(movie.id, false) }
-                    if (resume) CircleButton(R.drawable.ic_restart, "Play from the start", onFocus = named("Play from the start")) { play(movie.id, true) }
+                    if (resume) CircleButton(R.drawable.ic_restart, "Play from the start") { play(movie.id, true) }
                     val localTrailer = vm.trailers[movie.id]?.firstOrNull()
                     val remoteTrailer = movie.remoteTrailers.firstOrNull()
                     if (localTrailer != null || remoteTrailer != null) {
                         val context = LocalContext.current
-                        CircleButton(R.drawable.ic_trailer, "Trailer", onFocus = named("Trailer")) {
+                        CircleButton(R.drawable.ic_trailer, "Trailer") {
                             if (localTrailer != null) {
                                 play(localTrailer.id, true)
                             } else if (remoteTrailer != null) {
@@ -1294,15 +1320,15 @@ private fun DetailBody(
                             }
                         }
                     }
-                    val fav = if (movie.favorite) "In My list" else "Add to My list"
-                    CircleButton(R.drawable.ic_heart, fav, selected = movie.favorite, onFocus = named(fav)) { vm.toggleFavorite(movie) }
+                    val fav = if (movie.favorite) "In Favorites" else "Add to Favorites"
+                    CircleButton(R.drawable.ic_heart, fav, selected = movie.favorite) { vm.toggleFavorite(movie) }
                     val seen = if (movie.played) "Watched" else "Mark as watched"
-                    CircleButton(R.drawable.ic_check, seen, selected = movie.played, onFocus = named(seen)) { vm.togglePlayed(movie) }
-                    if (circleLabel.isNotBlank()) Text(circleLabel, style = TvType.body, color = Cream)
+                    CircleButton(R.drawable.ic_check, seen, selected = movie.played) { vm.togglePlayed(movie) }
                 }
+                Spacer(Modifier.height(CircleLabelRoom))
                 if (movie.progress > 0.02f) {
-                    Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ProgressBar(movie.progress, Modifier.width(160.dp))
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ProgressBar(movie.progress, Modifier.width(160.dp), track = PageTrack)
                         val left = (movie.runtimeTicks - movie.positionTicks).coerceAtLeast(0L)
                         Text("   ${runtimeLabel(left)} left  ·  ends at ${endsLabel(left)}", style = TvType.small)
                     }
@@ -1315,13 +1341,20 @@ private fun DetailBody(
                 Column {
                     Text("Cast & crew", style = TvType.title, modifier = Modifier.padding(bottom = 10.dp))
                     LazyRow(
+                        state = vm.listState(vm.screen.key + "/crew"),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         contentPadding = PaddingValues(vertical = 6.dp, horizontal = 2.dp),
                         modifier = Modifier.focusRestorer().focusGroup()
                     ) {
                         items(crew, key = { it.type + it.name }) { person ->
-                            PersonCircle(person.name, if (person.type == "Actor") "" else person.type, onFocus = { vm.hover(Screen.Person(person.name, person.type)) }) {
-                                vm.rememberFocus("person/${person.name}")
+                            val key = "${vm.screen.key}/crew/${person.type}/${person.name}"
+                            PersonCircle(
+                                person.name,
+                                if (person.type == "Actor") "" else person.type,
+                                autoFocus = restore == key,
+                                onFocus = { vm.hover(Screen.Person(person.name, person.type)) }
+                            ) {
+                                vm.rememberFocus(key)
                                 vm.open(Screen.Person(person.name, person.type))
                             }
                         }
@@ -1465,7 +1498,11 @@ private fun SeriesScreen(vm: AppModel, screen: Screen.Series, play: (String, Boo
                         }
                     }
                     Spacer(Modifier.height(18.dp))
-                    Row(Modifier.focusRestorer().focusGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.focusRestorer().focusGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         view.next?.let { next ->
                             val resume = next.positionTicks > 0
                             val which = next.episodeCode.ifBlank { next.name }
@@ -1473,20 +1510,26 @@ private fun SeriesScreen(vm: AppModel, screen: Screen.Series, play: (String, Boo
                                 if (resume) "Resume $which" else "Play $which",
                                 icon = R.drawable.ic_play,
                                 primary = true,
+                                large = true,
                                 focusRequester = playFocus
                             ) { play(next.id, false) }
-                            if (resume) TvButton("From the start", icon = R.drawable.ic_restart) { play(next.id, true) }
+                            if (resume) CircleButton(R.drawable.ic_restart, "Play from the start") { play(next.id, true) }
                         }
-                        TvButton(if (series.favorite) "In favorites" else "Favorite", icon = R.drawable.ic_heart, selected = series.favorite) {
+                        CircleButton(R.drawable.ic_heart, if (series.favorite) "In Favorites" else "Add to Favorites", selected = series.favorite) {
                             vm.toggleFavorite(series)
                         }
                         val hidden = series.id in vm.hiddenShows
                         if (hidden || vm.inContinue(series.id)) {
-                            TvButton(if (hidden) "Hidden from Continue" else "Hide from Continue", icon = R.drawable.ic_hide, selected = hidden) {
+                            CircleButton(
+                                R.drawable.ic_hide,
+                                if (hidden) "Hidden from Continue watching" else "Hide from Continue watching",
+                                selected = hidden
+                            ) {
                                 vm.toggleHidden(series.id)
                             }
                         }
                     }
+                    Spacer(Modifier.height(CircleLabelRoom))
                     if (series.id in vm.hiddenShows) {
                         Text("Comes back to Continue watching when you next play an episode.", style = TvType.small, modifier = Modifier.padding(top = 8.dp))
                     }
@@ -1608,12 +1651,7 @@ private fun EpisodeRow(vm: AppModel, episode: Movie, upNext: Boolean, autoFocus:
                 )
             }
             if (episode.played) {
-                Box(
-                    Modifier.align(Alignment.TopEnd).padding(5.dp).size(18.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.62f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("✓", style = TvType.small, color = Cream)
-                }
+                Badge(R.drawable.ic_check, modifier = Modifier.align(Alignment.TopEnd).padding(5.dp))
             }
         }
         Column(Modifier.weight(1f)) {
@@ -1661,48 +1699,86 @@ private fun SettingsScreen(vm: AppModel) {
         item { Text("Settings", style = TvType.headline, modifier = Modifier.padding(bottom = 8.dp)) }
         item { Kicker("Playback", Modifier.padding(top = 4.dp)) }
         item {
-            SettingRow("Hide controls after", "${vm.controlsSeconds} seconds", focusRequester = first) {
+            SettingRow(
+                "Hide controls after",
+                "${vm.controlsSeconds} seconds",
+                help = "How long the player's buttons stay up once you stop pressing the remote.",
+                focusRequester = first
+            ) {
                 val options = listOf(2, 3, 5, 8)
                 vm.setControls(options[(options.indexOf(vm.controlsSeconds) + 1) % options.size])
             }
         }
         item {
-            SettingRow("Match frame rate", if (vm.matchFrameRate) "On" else "Off") { vm.setFrameRateMatching(!vm.matchFrameRate) }
+            SettingRow(
+                "Match frame rate",
+                if (vm.matchFrameRate) "On" else "Off",
+                on = vm.matchFrameRate,
+                help = "The TV switches to the film's own rate, so slow pans don't judder. The screen may go black for a second when a film starts."
+            ) { vm.setFrameRateMatching(!vm.matchFrameRate) }
         }
         item {
-            SettingRow("Jump back when resuming", if (vm.resumeBackSeconds == 0) "Off" else "${vm.resumeBackSeconds} seconds") {
+            SettingRow(
+                "Jump back when resuming",
+                if (vm.resumeBackSeconds == 0) "Off" else "${vm.resumeBackSeconds} seconds",
+                help = "Starts a little before where you stopped, so you can pick up the thread."
+            ) {
                 val options = listOf(0, 5, 10)
                 vm.setResumeBack(options[(options.indexOf(vm.resumeBackSeconds) + 1) % options.size])
             }
         }
         item {
-            SettingRow("Ask if you're still watching", if (vm.stillWatchingAfter == 0) "Never" else "After ${vm.stillWatchingAfter} episodes") {
+            SettingRow(
+                "Ask if you're still watching",
+                if (vm.stillWatchingAfter == 0) "Never" else "After ${vm.stillWatchingAfter} episodes",
+                help = "When episodes keep playing by themselves and nobody touches the remote."
+            ) {
                 val options = listOf(2, 3, 5, 0)
                 vm.setStillWatching(options[(options.indexOf(vm.stillWatchingAfter) + 1) % options.size])
             }
         }
-        item { Kicker("Menus", Modifier.padding(top = 10.dp)) }
-        item {
-            SettingRow("Screensaver", if (vm.screensaverMinutes == 0) "Off" else "After ${vm.screensaverMinutes} minutes") {
-                val options = listOf(2, 5, 10, 0)
-                vm.setScreensaver(options[(options.indexOf(vm.screensaverMinutes) + 1) % options.size])
-            }
-        }
-        item {
-            SettingRow("Theme music on show pages", if (vm.themeMusic) "On" else "Off") { vm.toggleThemeMusic() }
-        }
+        item { Kicker("Subtitles", Modifier.padding(top = 10.dp)) }
         item {
             val current = cueNames.minByOrNull { kotlin.math.abs(it.first - vm.cueScale) }?.second ?: "Medium"
-            SettingRow("Subtitle size", current) {
+            SettingRow("Size", current, help = "How big subtitles are drawn over the film.") {
                 val at = cueNames.indexOfFirst { it.second == current }
                 vm.setCue(cueNames[(at + 1) % cueNames.size].first)
             }
         }
         item {
-            SettingRow("Subtitle language", SUB_LANGS.find { it.code == vm.subtitleLanguage }?.label ?: "English") { picker = "lang" }
+            SettingRow(
+                "Language",
+                SUB_LANGS.find { it.code == vm.subtitleLanguage }?.label ?: "English",
+                opens = true,
+                help = "The language Snug picks first when a film has several."
+            ) { picker = "lang" }
         }
         if (!vm.driveMode) item {
-            SettingRow("Find missing subtitles automatically", if (vm.autoSubtitles) "On" else "Off") { vm.setAutoSubs(!vm.autoSubtitles) }
+            SettingRow(
+                "Find missing ones automatically",
+                if (vm.autoSubtitles) "On" else "Off",
+                on = vm.autoSubtitles,
+                help = "Looks on OpenSubtitles when a film has none in your language."
+            ) { vm.setAutoSubs(!vm.autoSubtitles) }
+        }
+        item { Kicker("Menus", Modifier.padding(top = 10.dp)) }
+        item {
+            SettingRow(
+                "Screensaver",
+                if (vm.screensaverMinutes == 0) "Off" else "After ${vm.screensaverMinutes} minutes",
+                help = "Pictures from your library and the time, when the menus are left alone."
+            ) {
+                val options = listOf(2, 5, 10, 0)
+                vm.setScreensaver(options[(options.indexOf(vm.screensaverMinutes) + 1) % options.size])
+            }
+        }
+        item {
+            SettingRow(
+                "Theme music",
+                if (vm.themeMusic) "On" else "Off",
+                on = vm.themeMusic,
+                help = "Plays a film's or show's theme softly on its page, when the library has one."
+            ) { vm.toggleThemeMusic() }
         }
         if (vm.driveMode) {
             item { Kicker("USB drive", Modifier.padding(top = 10.dp)) }
@@ -1720,7 +1796,7 @@ private fun SettingsScreen(vm: AppModel) {
                 ) { vm.rescanDrive() }
             }
             item {
-                SettingRow("Movies folder", vm.driveStatus.folder.ifBlank { "Found by itself" }.substringAfterLast('/')) { pickFolder = true }
+                SettingRow("Movies folder", vm.driveStatus.folder.ifBlank { "Found by itself" }.substringAfterLast('/'), opens = true) { pickFolder = true }
             }
             item {
                 Text(
@@ -1737,7 +1813,8 @@ private fun SettingsScreen(vm: AppModel) {
                         !status.hasKey -> "Not set"
                         status.keyRejected -> "Not accepted"
                         else -> "Set"
-                    }
+                    },
+                    opens = true
                 ) { askTmdb = true }
             }
             item {
@@ -1747,13 +1824,13 @@ private fun SettingsScreen(vm: AppModel) {
                     modifier = Modifier.padding(start = 4.dp)
                 )
             }
-            item { SettingRow("Use Jellyfin instead", vm.store.server.substringAfter("://").ifBlank { "Choose a server" }) { vm.leaveDrive() } }
+            item { SettingRow("Use Jellyfin instead", vm.store.server.substringAfter("://").ifBlank { "Choose a server" }, opens = true) { vm.leaveDrive() } }
             item { Text("Snug ${BuildConfig.VERSION_NAME} · ${BuildConfig.APPLICATION_ID}", style = TvType.small, modifier = Modifier.padding(top = 12.dp, start = 4.dp)) }
             return@LazyColumn
         }
         item { Kicker("OpenSubtitles", Modifier.padding(top = 10.dp)) }
         item {
-            SettingRow("Account", vm.osUser.ifBlank { "Not set" }) {
+            SettingRow("Account", vm.osUser.ifBlank { "Not set" }, opens = true) {
                 pendingOsUser = vm.osUser
                 askOsUser = true
             }
@@ -1761,15 +1838,15 @@ private fun SettingsScreen(vm: AppModel) {
         if (vm.osNote.isNotBlank()) item { Text(vm.osNote, style = TvType.small, modifier = Modifier.padding(start = 4.dp)) }
         item { Kicker("Account", Modifier.padding(top = 10.dp)) }
         // The address, not only the server's name, so it's clear which one Snug is talking to.
-        item { SettingRow("Server", vm.store.server.substringAfter("://")) { askServer = true } }
+        item { SettingRow("Server", vm.store.server.substringAfter("://"), opens = true) { askServer = true } }
         if (vm.store.serverName.isNotBlank()) item {
             Text("Jellyfin calls this server \u201c${vm.store.serverName}\u201d.", style = TvType.small, modifier = Modifier.padding(start = 4.dp))
         }
         // Switching keeps this profile signed in on the TV, so coming back to it needs no password.
-        item { SettingRow("Switch profile", vm.store.userName) { vm.switchProfile() } }
-        item { SettingRow("Sign out", "") { askSignOut = true } }
+        item { SettingRow("Switch profile", vm.store.userName, opens = true) { vm.switchProfile() } }
+        item { SettingRow("Sign out", "", opens = true) { askSignOut = true } }
         // Drive mode: films from a USB drive in this box. Jellyfin stays signed in for coming back.
-        item { SettingRow("Play from a USB drive", "Drive mode") { vm.useDrive() } }
+        item { SettingRow("Play from a USB drive", "Drive mode", opens = true) { vm.useDrive() } }
         item { Text("Snug ${BuildConfig.VERSION_NAME} · ${BuildConfig.APPLICATION_ID}", style = TvType.small, modifier = Modifier.padding(top = 12.dp, start = 4.dp)) }
     }
     if (picker == "lang") {
@@ -1798,13 +1875,15 @@ private fun SettingsScreen(vm: AppModel) {
     }
     if (askSignOut) {
         PickerDialog(
-            "Sign ${vm.store.userName.ifBlank { "this profile" }} out? The password is needed to come back.",
-            listOf("Sign out", "Cancel"),
+            "Sign ${vm.store.userName.ifBlank { "this profile" }} out?",
+            // Cancel first, so it has the focus: a second press of OK must not sign anyone out.
+            listOf("Cancel", "Sign out"),
             selected = -1,
+            note = "Coming back needs the password. To let someone else watch, use Switch profile instead.",
             onDismiss = { askSignOut = false }
         ) {
             askSignOut = false
-            if (it == 0) vm.signOut()
+            if (it == 1) vm.signOut()
         }
     }
     if (pickFolder) FolderPicker(vm) { pickFolder = false }
@@ -1823,13 +1902,14 @@ private fun SettingsScreen(vm: AppModel) {
     }
     if (askServer) {
         PickerDialog(
-            "Change server? You'll be signed out.",
-            listOf("Choose another server", "Cancel"),
+            "Change server?",
+            listOf("Cancel", "Choose another server"),
             selected = -1,
+            note = "You'll be signed out of this one.",
             onDismiss = { askServer = false }
         ) {
             askServer = false
-            if (it == 0) vm.changeServer()
+            if (it == 1) vm.changeServer()
         }
     }
 
@@ -1938,14 +2018,14 @@ private fun FolderPicker(vm: AppModel, onClose: () -> Unit) {
                 val here = at
                 if (here != null) {
                     item {
-                        TvButton("Use this folder", Modifier.fillMaxWidth(), primary = true, focusRequester = first) {
+                        TvButton("Use this folder", Modifier.fillMaxWidth(), primary = true, grow = false, focusRequester = first) {
                             vm.chooseFolder(here)
                             onClose()
                         }
                     }
                 } else {
                     item {
-                        TvButton("Find it by itself (a Movies or Films folder at the top)", Modifier.fillMaxWidth(), selected = vm.drive.folder.isBlank(), focusRequester = first) {
+                        TvButton("Find it by itself (a Movies or Films folder at the top)", Modifier.fillMaxWidth(), selected = vm.drive.folder.isBlank(), grow = false, focusRequester = first) {
                             vm.chooseFolder(null)
                             onClose()
                         }
@@ -1956,7 +2036,7 @@ private fun FolderPicker(vm: AppModel, onClose: () -> Unit) {
                     list == null -> item { Text("Looking…", style = TvType.body) }
                     list.isEmpty() -> item { Text(if (here == null) "No drive is plugged in." else "No folders in here.", style = TvType.body) }
                     else -> items(list, key = { it.second.path }) { (name, dir) ->
-                        TvButton(name, Modifier.fillMaxWidth(), icon = R.drawable.ic_movies) { at = dir }
+                        TvButton(name, Modifier.fillMaxWidth(), icon = R.drawable.ic_movies, grow = false) { at = dir }
                     }
                 }
             }

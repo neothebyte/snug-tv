@@ -207,10 +207,10 @@ The app was called Living Room until version 1.8.1. The couch logo's sources are
 
 <p align="center"><img src="docs/snug-home.jpg" alt="Snug Home on the TV, with the weather and time in the corner and the apps in rows of five" width="720"></p>
 
-`home/` is a second, optional app (version 0.4.0): a simple home screen for the box in the style of Apple TV.
+`home/` is a second, optional app (version 0.4.1): a simple home screen for the box in the style of Apple TV.
 
 - The apps sit in rows of five, and a top shelf above them shows what the focused app is. For Snug it shows what you were watching and what's new, read from Snug (`content://tv.livingroom.watch.shelf`, open only to apps signed with Snug's key), including films from Drive mode.
-- Hold OK on an app to move it, hide it or open its App info; hidden apps come back from the Hidden apps tile. The TV's own Settings is always the last tile, and only once, even on boxes that list their Settings app too.
+- Hold OK on an app to move it, hide it or open its App info (while moving, OK keeps the new place and Back puts it back); hidden apps come back from the Hidden apps tile. The TV's own Settings is always the last tile, and only once, even on boxes that list their Settings app too.
 - The top right corner shows the weather and the time. The city is found from the box's internet connection (ipwho.is, once a day; Bangkok if that fails), the weather comes from [Open-Meteo](https://open-meteo.com) every half hour, and neither needs a key or an account.
 - A home security camera can sit live in the top right of the shelf, under the clock. See [Camera on the home screen](#camera-on-the-home-screen).
 - Tiles, the shelf and the last weather are kept on disk, so the home screen is complete on its first frame.
