@@ -99,7 +99,8 @@ import kotlin.math.roundToInt
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.input.key.Key
@@ -250,7 +251,10 @@ private fun Rail(vm: AppModel, onFocus: (Boolean) -> Unit) {
         }
         entries.forEachIndexed { index, (target, label, icon) ->
             if (target == Screen.Settings) Spacer(Modifier.weight(1f))
-            RailItem(label, icon, section == target, expanded, requesters[index]) { vm.go(target) }
+            RailItem(label, icon, section == target, expanded, requesters[index]) {
+                // Already there: nothing on the page would change, so close the menu instead of seeming stuck.
+                if (vm.screen == target) focusManager.moveFocus(FocusDirection.Right) else vm.go(target)
+            }
         }
     }
 }
@@ -628,9 +632,22 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                         val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
                         layout(placeable.width, h) { placeable.place(0, 0) }
                     }
-                    .clipToBounds()
+                    // Clipped only above and below, where it folds. At the sides the focused Play button grows
+                    // a few pixels past the edge, and a plain clip cut its left end off.
+                    .drawWithContent {
+                        val spill = 24.dp.toPx()
+                        clipRect(left = -spill, right = size.width + spill) { this@drawWithContent.drawContent() }
+                    }
             ) {
-                Box(Modifier.fillMaxWidth().requiredHeight(heroHeight).align(Alignment.BottomStart)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .requiredHeight(heroHeight)
+                        .align(Alignment.BottomStart)
+                        // From the rows or the menu, focus comes to Play, not to the menu button above it.
+                        .focusProperties { enter = { playFocus } }
+                        .focusGroup()
+                ) {
                     HeroInfo(
                         vm,
                         current,
@@ -642,7 +659,10 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                         play = play
                     )
                     // Part of the big picture, so it folds away with it when the rows are browsed.
-                    MenuHint(Modifier.align(Alignment.TopStart).padding(top = SafeY))
+                    MenuButton(
+                        Modifier.align(Alignment.TopStart).padding(top = SafeY),
+                        onFocus = { heroFocused = true }
+                    ) { focusManager.moveFocus(FocusDirection.Left) }
                     if (pages.size > 1) {
                         Row(
                             Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
@@ -755,22 +775,27 @@ private fun heroPages(feed: HomeFeed, hero: Movie): List<Movie> {
     return (listOf(hero) + pool).filter { !it.isEpisode || it.id == hero.id }.distinctBy { it.id }.take(5)
 }
 
-/** Shows that the hidden menu is to the left. Only a sign: it can't be focused, and Left opens the menu. */
+/** Shows that the hidden menu is to the left, and opens it when pressed, as Left does. */
 @Composable
-private fun MenuHint(modifier: Modifier = Modifier) {
+private fun MenuButton(modifier: Modifier = Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val content = if (focused) OnFocus else Cream
     Row(
         modifier
+            .onFocusChanged { if (it.isFocused) onFocus() }
             .height(32.dp)
             .clip(CircleShape)
-            .background(Glass)
-            .border(1.dp, Line, CircleShape)
+            .background(if (focused) Color.White else Glass)
+            .border(1.dp, if (focused) Color.Transparent else Line, CircleShape)
+            .clickable(interaction, indication = null, onClickLabel = "Open the menu", onClick = onClick)
             .padding(start = 11.dp, end = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("‹", style = TvType.button, color = Muted)
-        Image(painterResource(R.drawable.ic_home), null, colorFilter = ColorFilter.tint(Cream), modifier = Modifier.size(16.dp))
-        Text("Home", style = TvType.button, color = Cream)
+        Text("‹", style = TvType.button, color = if (focused) OnFocus else Muted)
+        Image(painterResource(R.drawable.ic_home), null, colorFilter = ColorFilter.tint(content), modifier = Modifier.size(16.dp))
+        Text("Home", style = TvType.button, color = content)
     }
 }
 
