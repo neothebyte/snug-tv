@@ -91,6 +91,8 @@ import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import android.view.WindowManager
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.layout.imePadding
 import tv.livingroom.ui.FocusScale
@@ -389,12 +391,19 @@ fun HomeScreen(
  * on-screen keyboard while that is open.
  */
 @Composable
-internal fun ScrimDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+internal fun ScrimDialog(onDismiss: () -> Unit, alignment: Alignment = Alignment.Center, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        (LocalView.current.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            // The whole screen, so the scrim covers every tile, and smaller while the keyboard is open.
+            window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            window?.setDimAmount(0f)
+            @Suppress("DEPRECATION")
+            window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
         Box(
-            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).imePadding().padding(16.dp),
-            contentAlignment = Alignment.Center
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)).imePadding().padding(16.dp),
+            contentAlignment = alignment
         ) { content() }
     }
 }
@@ -413,7 +422,7 @@ private fun ChoiceDialog(title: String, choices: List<String>, note: String = ""
                 .width(340.dp)
                 .heightIn(max = 440.dp)
                 .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xF2181A21))
+                .background(Color(0xFF181A21))
                 .border(1.dp, Line, RoundedCornerShape(22.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)

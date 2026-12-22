@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -53,17 +54,19 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun CameraSignIn(onSignIn: suspend (user: String, password: String) -> Boolean, onDismiss: () -> Unit) {
-    ScrimDialog(onDismiss) {
-        var typing by remember { mutableStateOf(false) }
-        var address by remember { mutableStateOf<String?>(null) }
-        var started by remember { mutableStateOf(false) }
-        DisposableEffect(Unit) {
-            val phone = PhoneSignIn(onSignIn, onDismiss)
-            address = phone.start()
-            started = true
-            onDispose { phone.stop() }
-        }
-        if (typing || (started && address == null)) TypedSignIn(onSignIn, onDismiss)
+    var typing by remember { mutableStateOf(false) }
+    var address by remember { mutableStateOf<String?>(null) }
+    var started by remember { mutableStateOf(false) }
+    DisposableEffect(Unit) {
+        val phone = PhoneSignIn(onSignIn, onDismiss)
+        address = phone.start()
+        started = true
+        onDispose { phone.stop() }
+    }
+    val typed = typing || (started && address == null)
+    // Typing: the form sits at the top, clear of the on-screen keyboard.
+    ScrimDialog(onDismiss, alignment = if (typed) Alignment.TopCenter else Alignment.Center) {
+        if (typed) TypedSignIn(onSignIn, onDismiss)
         else if (address != null) QrSignIn(address!!, onType = { typing = true }, onDismiss = onDismiss)
     }
 }
@@ -80,7 +83,7 @@ private fun QrSignIn(address: String, onType: () -> Unit, onDismiss: () -> Unit)
         Modifier
             .width(560.dp)
             .clip(RoundedCornerShape(22.dp))
-            .background(Color(0xF2181A21))
+            .background(Color(0xFF181A21))
             .border(1.dp, Line, RoundedCornerShape(22.dp))
             .padding(20.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp)
@@ -142,7 +145,7 @@ private fun TypedSignIn(onSignIn: suspend (user: String, password: String) -> Bo
             .width(380.dp)
             .clip(RoundedCornerShape(22.dp))
             .verticalScroll(rememberScrollState())
-            .background(Color(0xF2181A21))
+            .background(Color(0xFF181A21))
             .border(1.dp, Line, RoundedCornerShape(22.dp))
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -166,9 +169,10 @@ private fun TypedSignIn(onSignIn: suspend (user: String, password: String) -> Bo
             options = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             actions = KeyboardActions(onDone = { runCatching { button.requestFocus() }; submit() })
         )
-        Spacer(Modifier.height(4.dp))
-        ChoiceRow(if (busy) "Checking…" else "Sign in", button) { submit() }
-        ChoiceRow("Cancel", null) { onDismiss() }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { ChoiceRow(if (busy) "Checking…" else "Sign in", button) { submit() } }
+            Box(Modifier.weight(1f)) { ChoiceRow("Cancel", null) { onDismiss() } }
+        }
     }
 }
 
