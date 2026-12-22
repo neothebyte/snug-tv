@@ -99,7 +99,8 @@ import kotlin.math.roundToInt
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.input.key.Key
@@ -236,7 +237,8 @@ private fun Rail(vm: AppModel, onFocus: (Boolean) -> Unit) {
             .focusProperties { enter = { requesters[selectedIndex] } }
             .focusGroup()
             .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xEB181A21))
+            // Solid, so the Home button underneath doesn't show through the menu's title.
+            .background(Color(0xFF181A21))
             .border(1.dp, Line, RoundedCornerShape(24.dp))
             .padding(horizontal = if (expanded) 10.dp else 0.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -250,7 +252,10 @@ private fun Rail(vm: AppModel, onFocus: (Boolean) -> Unit) {
         }
         entries.forEachIndexed { index, (target, label, icon) ->
             if (target == Screen.Settings) Spacer(Modifier.weight(1f))
-            RailItem(label, icon, section == target, expanded, requesters[index]) { vm.go(target) }
+            RailItem(label, icon, section == target, expanded, requesters[index]) {
+                // Already there: nothing on the page would change, so close the menu instead of seeming stuck.
+                if (vm.screen == target) focusManager.moveFocus(FocusDirection.Right) else vm.go(target)
+            }
         }
     }
 }
@@ -615,7 +620,7 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
     }
     val focusManager = LocalFocusManager.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val heroHeight = maxHeight * HERO_SHARE
+        val heroHeight = maxHeight * HERO_SHARE - RowsTop
         // Read only while measuring, so folding the picture away re-measures this box each frame
         // instead of recomposing the whole of Home.
         val height = animateDpAsState(if (heroFocused) heroHeight else 0.dp, Motion.slide(), label = "hero")
@@ -628,9 +633,22 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                         val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
                         layout(placeable.width, h) { placeable.place(0, 0) }
                     }
-                    .clipToBounds()
+                    // Clipped only above and below, where it folds. At the sides the focused Play button grows
+                    // a few pixels past the edge, and a plain clip cut its left end off.
+                    .drawWithContent {
+                        val spill = 24.dp.toPx()
+                        clipRect(left = -spill, right = size.width + spill) { this@drawWithContent.drawContent() }
+                    }
             ) {
-                Box(Modifier.fillMaxWidth().requiredHeight(heroHeight).align(Alignment.BottomStart)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .requiredHeight(heroHeight)
+                        .align(Alignment.BottomStart)
+                        // From the rows or the menu, focus comes to Play, not to the menu button above it.
+                        .focusProperties { enter = { playFocus } }
+                        .focusGroup()
+                ) {
                     HeroInfo(
                         vm,
                         current,
@@ -642,7 +660,10 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                         play = play
                     )
                     // Part of the big picture, so it folds away with it when the rows are browsed.
-                    MenuHint(Modifier.align(Alignment.TopStart).padding(top = SafeY))
+                    MenuButton(
+                        Modifier.align(Alignment.TopStart).padding(top = SafeY),
+                        onFocus = { heroFocused = true }
+                    ) { focusManager.moveFocus(FocusDirection.Left) }
                     if (pages.size > 1) {
                         Row(
                             Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
@@ -662,13 +683,15 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                 }
             }
             val rowSpec = LocalBringIntoViewSpec.current
-            val headroom = with(LocalDensity.current) { 30.dp.toPx() }
+            // Above a focused card: the gap at the top of the screen, the row's name (21sp and 2dp) and the row's own 10dp.
+            val headroom = with(LocalDensity.current) { (RowsTop + 12.dp).toPx() + TvType.title.lineHeight.toPx() }
             val shelfSpec = remember(headroom) { ShelfTop(headroom) }
             CompositionLocalProvider(LocalBringIntoViewSpec provides shelfSpec) {
                 LazyColumn(
                     state = rows,
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 48.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(top = RowsTop, bottom = 48.dp),
+                    // With the row's own 8dp, a little more than RowsTop, so the row above is fully off the screen.
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         // Up from the first row goes back to the big picture, even while it's folded away.
@@ -691,8 +714,8 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                                 LazyRow(
                                     state = vm.listState("home/row:${shelf.title}"),
                                     horizontalArrangement = Arrangement.spacedBy(if (wide) 18.dp else 16.dp),
-                                    contentPadding = PaddingValues(start = 2.dp, end = 40.dp, top = 10.dp, bottom = 8.dp),
-                                    modifier = Modifier.focusRestorer().focusGroup()
+                                    contentPadding = PaddingValues(start = RowSpill + 2.dp, end = 40.dp, top = 10.dp, bottom = 8.dp),
+                                    modifier = Modifier.spillStart().focusRestorer().focusGroup()
                                 ) {
                                     itemsIndexed(shelf.movies, key = { _, movie -> movie.id }) { index, movie ->
                                         val key = "home/${shelf.title}/${movie.id}"
@@ -747,6 +770,8 @@ private const val HERO_PAGE_MS = 9_000L
 
 /** How much of the screen the big picture's words get before the first row peeks in. */
 private const val HERO_SHARE = 0.76f
+/** Space over the first row's name, so it's clear of the screen's edge once the big picture has folded away. */
+private val RowsTop = 18.dp
 
 /** The films the top of Home pages through: the main one, then others being watched or new, five at most. */
 private fun heroPages(feed: HomeFeed, hero: Movie): List<Movie> {
@@ -755,22 +780,27 @@ private fun heroPages(feed: HomeFeed, hero: Movie): List<Movie> {
     return (listOf(hero) + pool).filter { !it.isEpisode || it.id == hero.id }.distinctBy { it.id }.take(5)
 }
 
-/** Shows that the hidden menu is to the left. Only a sign: it can't be focused, and Left opens the menu. */
+/** Shows that the hidden menu is to the left, and opens it when pressed, as Left does. */
 @Composable
-private fun MenuHint(modifier: Modifier = Modifier) {
+private fun MenuButton(modifier: Modifier = Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val content = if (focused) OnFocus else Cream
     Row(
         modifier
+            .onFocusChanged { if (it.isFocused) onFocus() }
             .height(32.dp)
             .clip(CircleShape)
-            .background(Glass)
-            .border(1.dp, Line, CircleShape)
+            .background(if (focused) Color.White else Glass)
+            .border(1.dp, if (focused) Color.Transparent else Line, CircleShape)
+            .clickable(interaction, indication = null, onClickLabel = "Open the menu", onClick = onClick)
             .padding(start = 11.dp, end = 14.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("‹", style = TvType.button, color = Muted)
-        Image(painterResource(R.drawable.ic_home), null, colorFilter = ColorFilter.tint(Cream), modifier = Modifier.size(16.dp))
-        Text("Home", style = TvType.button, color = Cream)
+        Text("‹", style = TvType.button, color = if (focused) OnFocus else Muted)
+        Image(painterResource(R.drawable.ic_home), null, colorFilter = ColorFilter.tint(content), modifier = Modifier.size(16.dp))
+        Text("Home", style = TvType.button, color = content)
     }
 }
 
@@ -856,7 +886,7 @@ private fun EmptyLibrary(vm: AppModel) {
         if (vm.busy) {
             // The shape of Home, so nothing jumps when the library arrives. Only the very first start
             // shows this: after that the last Home is kept on disk and shows at once.
-            Column(Modifier.fillMaxWidth().fillMaxHeight(HERO_SHARE).padding(bottom = 34.dp), verticalArrangement = Arrangement.Bottom) {
+            Column(Modifier.fillMaxWidth().fillMaxHeight(HERO_SHARE).padding(bottom = 34.dp + RowsTop), verticalArrangement = Arrangement.Bottom) {
                 Blank(320.dp, 34.dp)
                 Spacer(Modifier.height(12.dp))
                 Blank(220.dp, 14.dp)
@@ -1271,14 +1301,14 @@ private fun DetailScreen(vm: AppModel, id: String, play: (String, Boolean) -> Un
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-private class MinimalScroll(private val margin: Float) : BringIntoViewSpec {
+private class MinimalScroll(private val margin: Float, private val lead: Float = 0f) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
         val trailing = offset + size
         return when {
-            size > containerSize || offset < 0f -> offset
+            size > containerSize || offset < lead -> offset - lead
             trailing + margin <= containerSize -> 0f
             // Clear of the edge, where a TV may cut the picture, but never past the item's own start.
-            else -> minOf(trailing + margin - containerSize, offset)
+            else -> minOf(trailing + margin - containerSize, offset - lead)
         }
     }
 }
@@ -1312,12 +1342,19 @@ private fun rememberMinimalScroll(): MinimalScroll {
     return remember(margin) { MinimalScroll(margin) }
 }
 
+/** [rememberMinimalScroll] for a row with [spillStart]: the first card in view stops at the page's edge, not in the spill. */
+@Composable
+private fun rememberRowScroll(): MinimalScroll {
+    val density = LocalDensity.current
+    return remember(density) { with(density) { MinimalScroll(48.dp.toPx(), lead = (RowSpill + 2.dp).toPx()) } }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 private class ShelfTop(private val headroom: Float) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - headroom
 }
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun DetailBody(
     vm: AppModel,
@@ -1411,23 +1448,25 @@ private fun DetailBody(
             item(key = "crew") {
                 Column {
                     Text("Cast & crew", style = TvType.title, modifier = Modifier.padding(bottom = 10.dp))
-                    LazyRow(
-                        state = vm.listState(vm.screen.key + "/crew"),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 2.dp),
-                        modifier = Modifier.focusRestorer().focusGroup()
-                    ) {
-                        items(crew, key = { it.type + it.name }) { person ->
-                            val key = "${vm.screen.key}/crew/${person.type}/${person.name}"
-                            PersonCircle(
-                                person.name,
-                                if (person.type == "Actor") "" else person.type,
-                                imageUrl = vm.api.personUrl(person),
-                                autoFocus = restore == key,
-                                onFocus = { vm.hover(Screen.Person(person.name, person.type)) }
-                            ) {
-                                vm.rememberFocus(key)
-                                vm.open(Screen.Person(person.name, person.type))
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll()) {
+                        LazyRow(
+                            state = vm.listState(vm.screen.key + "/crew"),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(start = RowSpill + 2.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                            modifier = Modifier.spillStart().focusRestorer().focusGroup()
+                        ) {
+                            items(crew, key = { it.type + it.name }) { person ->
+                                val key = "${vm.screen.key}/crew/${person.type}/${person.name}"
+                                PersonCircle(
+                                    person.name,
+                                    if (person.type == "Actor") "" else person.type,
+                                    imageUrl = vm.api.personUrl(person),
+                                    autoFocus = restore == key,
+                                    onFocus = { vm.hover(Screen.Person(person.name, person.type)) }
+                                ) {
+                                    vm.rememberFocus(key)
+                                    vm.open(Screen.Person(person.name, person.type))
+                                }
                             }
                         }
                     }
@@ -1438,22 +1477,24 @@ private fun DetailBody(
             item(key = "similar") {
                 Column {
                     Text("More like this", style = TvType.title)
-                    LazyRow(
-                        state = vm.listState(vm.screen.key + "/similar"),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(start = 2.dp, end = 40.dp, top = 10.dp, bottom = 8.dp),
-                        modifier = Modifier.focusRestorer().focusGroup()
-                    ) {
-                        items(similar, key = { it.id }) { other ->
-                            val key = "${vm.screen.key}/similar/${other.id}"
-                            PosterCard(
-                                other,
-                                vm.api.imageUrl(other.id, "Primary", other.primaryTag, 360),
-                                autoFocus = restore == key,
-                                onFocus = { vm.hover(Screen.Detail(other.id)) }
-                            ) {
-                                vm.rememberFocus(key)
-                                vm.open(Screen.Detail(other.id))
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll()) {
+                        LazyRow(
+                            state = vm.listState(vm.screen.key + "/similar"),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            contentPadding = PaddingValues(start = RowSpill + 2.dp, end = 40.dp, top = 10.dp, bottom = 8.dp),
+                            modifier = Modifier.spillStart().focusRestorer().focusGroup()
+                        ) {
+                            items(similar, key = { it.id }) { other ->
+                                val key = "${vm.screen.key}/similar/${other.id}"
+                                PosterCard(
+                                    other,
+                                    vm.api.imageUrl(other.id, "Primary", other.primaryTag, 360),
+                                    autoFocus = restore == key,
+                                    onFocus = { vm.hover(Screen.Detail(other.id)) }
+                                ) {
+                                    vm.rememberFocus(key)
+                                    vm.open(Screen.Detail(other.id))
+                                }
                             }
                         }
                     }
@@ -1610,19 +1651,21 @@ private fun SeriesScreen(vm: AppModel, screen: Screen.Series, play: (String, Boo
             }
             if (view.seasons.size > 1) {
                 item(key = "seasons") {
-                    LazyRow(
-                        state = vm.listState(screen.key + "/seasons"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 2.dp),
-                        modifier = Modifier.focusRestorer().focusGroup()
-                    ) {
-                        items(view.seasons, key = { it.id }) { season ->
-                            // Moving along the seasons shows each one's episodes, like tabs.
-                            TvButton(
-                                season.name.ifBlank { "Season ${season.season ?: ""}" },
-                                selected = season.id == view.selected,
-                                onFocus = { vm.selectSeason(screen.id, season.id) }
-                            ) { vm.selectSeason(screen.id, season.id) }
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll()) {
+                        LazyRow(
+                            state = vm.listState(screen.key + "/seasons"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(start = RowSpill + 2.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+                            modifier = Modifier.spillStart().focusRestorer().focusGroup()
+                        ) {
+                            items(view.seasons, key = { it.id }) { season ->
+                                // Moving along the seasons shows each one's episodes, like tabs.
+                                TvButton(
+                                    season.name.ifBlank { "Season ${season.season ?: ""}" },
+                                    selected = season.id == view.selected,
+                                    onFocus = { vm.selectSeason(screen.id, season.id) }
+                                ) { vm.selectSeason(screen.id, season.id) }
+                            }
                         }
                     }
                 }

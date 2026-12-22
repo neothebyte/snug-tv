@@ -377,6 +377,16 @@ fun StillCard(
     }
 }
 
+/** Room to the left of a row for its first card's frame and glow, which a scrolling row otherwise cuts off. */
+val RowSpill = 24.dp
+
+/** Lets a row reach [RowSpill] into the page's margin. Its start padding needs the same added, so nothing moves. */
+fun Modifier.spillStart(): Modifier = layout { measurable, constraints ->
+    val spill = RowSpill.roundToPx()
+    val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + spill))
+    layout((placeable.width - spill).coerceAtLeast(0), placeable.height) { placeable.place(-spill, 0) }
+}
+
 /** A person on a movie page: their photo in a circle (their initials when there is none), and their name under it. */
 @Composable
 fun PersonCircle(name: String, role: String, imageUrl: String? = null, autoFocus: Boolean = false, onFocus: () -> Unit = {}, onClick: () -> Unit) {
