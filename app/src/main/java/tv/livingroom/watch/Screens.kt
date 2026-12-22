@@ -712,8 +712,8 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                                 LazyRow(
                                     state = vm.listState("home/row:${shelf.title}"),
                                     horizontalArrangement = Arrangement.spacedBy(if (wide) 18.dp else 16.dp),
-                                    contentPadding = PaddingValues(start = 2.dp, end = 40.dp, top = 10.dp, bottom = 8.dp),
-                                    modifier = Modifier.focusRestorer().focusGroup()
+                                    contentPadding = PaddingValues(start = RowSpill + 2.dp, end = 40.dp, top = 10.dp, bottom = 8.dp),
+                                    modifier = Modifier.spillStart().focusRestorer().focusGroup()
                                 ) {
                                     itemsIndexed(shelf.movies, key = { _, movie -> movie.id }) { index, movie ->
                                         val key = "home/${shelf.title}/${movie.id}"
@@ -1297,14 +1297,14 @@ private fun DetailScreen(vm: AppModel, id: String, play: (String, Boolean) -> Un
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-private class MinimalScroll(private val margin: Float) : BringIntoViewSpec {
+private class MinimalScroll(private val margin: Float, private val lead: Float = 0f) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
         val trailing = offset + size
         return when {
-            size > containerSize || offset < 0f -> offset
+            size > containerSize || offset < lead -> offset - lead
             trailing + margin <= containerSize -> 0f
             // Clear of the edge, where a TV may cut the picture, but never past the item's own start.
-            else -> minOf(trailing + margin - containerSize, offset)
+            else -> minOf(trailing + margin - containerSize, offset - lead)
         }
     }
 }
@@ -1336,6 +1336,13 @@ private fun Modifier.showsPageTop(list: LazyListState): Modifier {
 private fun rememberMinimalScroll(): MinimalScroll {
     val margin = with(LocalDensity.current) { 48.dp.toPx() }
     return remember(margin) { MinimalScroll(margin) }
+}
+
+/** [rememberMinimalScroll] for a row with [spillStart]: the first card in view stops at the page's edge, not in the spill. */
+@Composable
+private fun rememberRowScroll(): MinimalScroll {
+    val density = LocalDensity.current
+    return remember(density) { with(density) { MinimalScroll(48.dp.toPx(), lead = (RowSpill + 2.dp).toPx()) } }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1437,23 +1444,25 @@ private fun DetailBody(
             item(key = "crew") {
                 Column {
                     Text("Cast & crew", style = TvType.title, modifier = Modifier.padding(bottom = 10.dp))
-                    LazyRow(
-                        state = vm.listState(vm.screen.key + "/crew"),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = 2.dp),
-                        modifier = Modifier.focusRestorer().focusGroup()
-                    ) {
-                        items(crew, key = { it.type + it.name }) { person ->
-                            val key = "${vm.screen.key}/crew/${person.type}/${person.name}"
-                            PersonCircle(
-                                person.name,
-                                if (person.type == "Actor") "" else person.type,
-                                imageUrl = vm.api.personUrl(person),
-                                autoFocus = restore == key,
-                                onFocus = { vm.hover(Screen.Person(person.name, person.type)) }
-                            ) {
-                                vm.rememberFocus(key)
-                                vm.open(Screen.Person(person.name, person.type))
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll()) {
+                        LazyRow(
+                            state = vm.listState(vm.screen.key + "/crew"),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(start = RowSpill + 2.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                            modifier = Modifier.spillStart().focusRestorer().focusGroup()
+                        ) {
+                            items(crew, key = { it.type + it.name }) { person ->
+                                val key = "${vm.screen.key}/crew/${person.type}/${person.name}"
+                                PersonCircle(
+                                    person.name,
+                                    if (person.type == "Actor") "" else person.type,
+                                    imageUrl = vm.api.personUrl(person),
+                                    autoFocus = restore == key,
+                                    onFocus = { vm.hover(Screen.Person(person.name, person.type)) }
+                                ) {
+                                    vm.rememberFocus(key)
+                                    vm.open(Screen.Person(person.name, person.type))
+                                }
                             }
                         }
                     }
@@ -1464,22 +1473,24 @@ private fun DetailBody(
             item(key = "similar") {
                 Column {
                     Text("More like this", style = TvType.title)
-                    LazyRow(
-                        state = vm.listState(vm.screen.key + "/similar"),
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(start = 2.dp, end = 40.dp, top = 10.dp, bottom = 8.dp),
-                        modifier = Modifier.focusRestorer().focusGroup()
-                    ) {
-                        items(similar, key = { it.id }) { other ->
-                            val key = "${vm.screen.key}/similar/${other.id}"
-                            PosterCard(
-                                other,
-                                vm.api.imageUrl(other.id, "Primary", other.primaryTag, 360),
-                                autoFocus = restore == key,
-                                onFocus = { vm.hover(Screen.Detail(other.id)) }
-                            ) {
-                                vm.rememberFocus(key)
-                                vm.open(Screen.Detail(other.id))
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll()) {
+                        LazyRow(
+                            state = vm.listState(vm.screen.key + "/similar"),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            contentPadding = PaddingValues(start = RowSpill + 2.dp, end = 40.dp, top = 10.dp, bottom = 8.dp),
+                            modifier = Modifier.spillStart().focusRestorer().focusGroup()
+                        ) {
+                            items(similar, key = { it.id }) { other ->
+                                val key = "${vm.screen.key}/similar/${other.id}"
+                                PosterCard(
+                                    other,
+                                    vm.api.imageUrl(other.id, "Primary", other.primaryTag, 360),
+                                    autoFocus = restore == key,
+                                    onFocus = { vm.hover(Screen.Detail(other.id)) }
+                                ) {
+                                    vm.rememberFocus(key)
+                                    vm.open(Screen.Detail(other.id))
+                                }
                             }
                         }
                     }
@@ -1636,19 +1647,21 @@ private fun SeriesScreen(vm: AppModel, screen: Screen.Series, play: (String, Boo
             }
             if (view.seasons.size > 1) {
                 item(key = "seasons") {
-                    LazyRow(
-                        state = vm.listState(screen.key + "/seasons"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 2.dp),
-                        modifier = Modifier.focusRestorer().focusGroup()
-                    ) {
-                        items(view.seasons, key = { it.id }) { season ->
-                            // Moving along the seasons shows each one's episodes, like tabs.
-                            TvButton(
-                                season.name.ifBlank { "Season ${season.season ?: ""}" },
-                                selected = season.id == view.selected,
-                                onFocus = { vm.selectSeason(screen.id, season.id) }
-                            ) { vm.selectSeason(screen.id, season.id) }
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberRowScroll()) {
+                        LazyRow(
+                            state = vm.listState(screen.key + "/seasons"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(start = RowSpill + 2.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+                            modifier = Modifier.spillStart().focusRestorer().focusGroup()
+                        ) {
+                            items(view.seasons, key = { it.id }) { season ->
+                                // Moving along the seasons shows each one's episodes, like tabs.
+                                TvButton(
+                                    season.name.ifBlank { "Season ${season.season ?: ""}" },
+                                    selected = season.id == view.selected,
+                                    onFocus = { vm.selectSeason(screen.id, season.id) }
+                                ) { vm.selectSeason(screen.id, season.id) }
+                            }
                         }
                     }
                 }

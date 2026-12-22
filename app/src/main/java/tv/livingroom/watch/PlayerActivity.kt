@@ -1249,7 +1249,11 @@ class PlayerActivity : ComponentActivity() {
             if (more.isNotEmpty()) {
                 Spacer(Modifier.weight(1f))
                 Text("More like ${headline.ifBlank { "this" }}", style = TvType.title, modifier = Modifier.padding(bottom = 8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 8.dp, horizontal = 2.dp)) {
+                LazyRow(
+                    modifier = Modifier.spillStart(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    contentPadding = PaddingValues(start = RowSpill + 2.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)
+                ) {
                     items(more, key = { it.id }) { pick ->
                         PosterCard(pick, api.posterUrl(pick), width = 92.dp, showTitle = false) { playPick(pick) }
                     }
