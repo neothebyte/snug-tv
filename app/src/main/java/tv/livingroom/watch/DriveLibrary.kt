@@ -500,7 +500,9 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
                 else -> "w780"
             }
         }
-        return "https://image.tmdb.org/t/p/$size${tag.removePrefix("tmdb:")}"
+        // Some logos are listed as SVG, which Android can't draw; TMDB has each of those as a PNG too.
+        val path = tag.removePrefix("tmdb:").replace(Regex("\\.svg$"), ".png")
+        return "https://image.tmdb.org/t/p/$size$path"
     }
 
     override fun trickplaySheetUrl(itemId: String, info: TrickplayInfo, sheet: Int): String = ""

@@ -1077,7 +1077,11 @@ private fun SearchScreen(vm: AppModel) {
                         Kicker("Recent searches", Modifier.padding(top = 24.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             vm.recentSearches.forEach { recent ->
-                                TvButton(recent, icon = R.drawable.ic_search) { vm.type(recent) }
+                                TvButton(recent, icon = R.drawable.ic_search) {
+                                    // This button goes away with the list, and focus would fall into the menu.
+                                    runCatching { firstKey.requestFocus() }
+                                    vm.type(recent)
+                                }
                             }
                         }
                     }
