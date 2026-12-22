@@ -92,6 +92,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import kotlin.math.roundToInt
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.FocusDirection
@@ -587,6 +594,12 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
         vm.homeInRows = !heroFocused
         if (heroFocused) vm.featuredId = current.id
     }
+    // The big picture always has the first row under it, also when focus came back by way of the menu
+    // or a row was added above the ones already there.
+    val rows = vm.listState("home")
+    LaunchedEffect(heroFocused, feed) {
+        if (heroFocused) rows.scrollToItem(0)
+    }
     var playFocused by remember { mutableStateOf(false) }
     // Moves on by itself only while Play has focus, and only after a full quiet spell since the last
     // key press, so the film never changes under someone who is about to press something.
@@ -653,7 +666,7 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
             val shelfSpec = remember(headroom) { ShelfTop(headroom) }
             CompositionLocalProvider(LocalBringIntoViewSpec provides shelfSpec) {
                 LazyColumn(
-                    state = vm.listState("home"),
+                    state = rows,
                     contentPadding = PaddingValues(top = 6.dp, bottom = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
@@ -1266,6 +1279,29 @@ private class MinimalScroll(private val margin: Float) : BringIntoViewSpec {
     }
 }
 
+/**
+ * For the buttons under a page's title: when they get focus the page goes back to its top, so the title
+ * shows again. Not when the title and text are so tall that the buttons would end up off the screen.
+ */
+@Composable
+private fun Modifier.showsPageTop(list: LazyListState): Modifier {
+    val scope = rememberCoroutineScope()
+    val bottom = remember { mutableIntStateOf(0) }
+    val margin = with(LocalDensity.current) { 48.dp.roundToPx() }
+    return onPlaced { bottom.intValue = (it.positionInParent().y + it.size.height).roundToInt() }
+        .onFocusChanged { focus ->
+            if (!focus.hasFocus) return@onFocusChanged
+            val info = list.layoutInfo
+            val fits = info.beforeContentPadding + bottom.intValue + margin <= info.viewportSize.height
+            if (!fits || (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0)) return@onFocusChanged
+            scope.launch {
+                // After the focus change has made its own, smaller scroll.
+                withFrameNanos { }
+                list.animateScrollToItem(0)
+            }
+        }
+}
+
 @Composable
 private fun rememberMinimalScroll(): MinimalScroll {
     val margin = with(LocalDensity.current) { 48.dp.toPx() }
@@ -1323,7 +1359,7 @@ private fun DetailBody(
                 // One amber pill for the main thing, round buttons for the rest; the focused round
                 // button's name shows under it, so they stay small without being a guessing game.
                 Row(
-                    Modifier.focusRestorer().focusGroup(),
+                    Modifier.showsPageTop(vm.listState(vm.screen.key)).focusRestorer().focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1531,7 +1567,7 @@ private fun SeriesScreen(vm: AppModel, screen: Screen.Series, play: (String, Boo
                     }
                     Spacer(Modifier.height(18.dp))
                     Row(
-                        Modifier.focusRestorer().focusGroup(),
+                        Modifier.showsPageTop(vm.listState(screen.key)).focusRestorer().focusGroup(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
