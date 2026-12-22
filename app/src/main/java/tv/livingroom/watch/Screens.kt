@@ -690,7 +690,8 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                 LazyColumn(
                     state = rows,
                     contentPadding = PaddingValues(top = RowsTop, bottom = 48.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    // With the row's own 8dp, a little more than RowsTop, so the row above is fully off the screen.
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         // Up from the first row goes back to the big picture, even while it's folded away.
