@@ -153,7 +153,8 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
             }
         }
         publish()
-        if (found != null) match()
+        // Also with the drive out: the library still shows then, and the details come from the internet.
+        match()
     }
 
     /**
@@ -269,6 +270,7 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
                 if (todo.isEmpty()) return@launch
                 publish()
                 var since = 0
+                var found = 0
                 for (batch in todo.chunked(4)) {
                     val newFilms = synchronized(lock) { batch.any { needsMeta(it) } }
                     val results = coroutineScope {
@@ -278,6 +280,7 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
                         keyRejected = true
                         break
                     }
+                    found += results.count { it.second.isSuccess }
                     synchronized(lock) {
                         for ((film, result) in results) {
                             // A network failure is tried again next time; only "no match" is remembered.
@@ -294,8 +297,11 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
                     }
                     publish()
                 }
-                saveMap(META, meta)
-                changes.value++
+                // Nothing arrived (no internet, say): reloading the screens would only start this again at once.
+                if (found > 0) {
+                    saveMap(META, meta)
+                    changes.value++
+                }
             } finally {
                 matchingNow.set(false)
                 publish()

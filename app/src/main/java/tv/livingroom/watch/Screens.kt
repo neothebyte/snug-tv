@@ -202,6 +202,9 @@ private fun Rail(vm: AppModel, onFocus: (Boolean) -> Unit) {
     val width by animateDpAsState(if (expanded) RailExpanded else RailCollapsed, Motion.slide(), label = "rail")
     val shown by animateFloatAsState(if (expanded) 1f else 0f, Motion.fade(), label = "railFade")
     val section = vm.section()
+    // Back closes the open menu and nothing else, as Right does.
+    val focusManager = LocalFocusManager.current
+    BackHandler(enabled = expanded) { focusManager.moveFocus(FocusDirection.Right) }
     val entries = listOfNotNull(
         Triple(Screen.Search, "Search", R.drawable.ic_search),
         Triple(Screen.Home, "Home", R.drawable.ic_home),
@@ -1245,21 +1248,28 @@ private fun DetailScreen(vm: AppModel, id: String, play: (String, Boolean) -> Un
             movie.people.filter { it.type == "Actor" }.take(14) +
             movie.people.filter { it.type == "Writer" }.take(3)
     }
-    CompositionLocalProvider(LocalBringIntoViewSpec provides MinimalScroll) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberMinimalScroll()) {
         DetailBody(vm, movie, restore, playFocus, similar, crew, play)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-private val MinimalScroll = object : BringIntoViewSpec {
+private class MinimalScroll(private val margin: Float) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
         val trailing = offset + size
         return when {
-            offset >= 0f && trailing <= containerSize -> 0f
             size > containerSize || offset < 0f -> offset
-            else -> trailing - containerSize
+            trailing + margin <= containerSize -> 0f
+            // Clear of the edge, where a TV may cut the picture, but never past the item's own start.
+            else -> minOf(trailing + margin - containerSize, offset)
         }
     }
+}
+
+@Composable
+private fun rememberMinimalScroll(): MinimalScroll {
+    val margin = with(LocalDensity.current) { 48.dp.toPx() }
+    return remember(margin) { MinimalScroll(margin) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1492,7 +1502,7 @@ private fun SeriesScreen(vm: AppModel, screen: Screen.Series, play: (String, Boo
     val series = view.series
     val episodes = view.selected?.let { view.episodes[it] }
     ThemeMusic(vm, series.id)
-    CompositionLocalProvider(LocalBringIntoViewSpec provides MinimalScroll) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberMinimalScroll()) {
         LazyColumn(
             state = vm.listState(screen.key),
             contentPadding = PaddingValues(top = 72.dp, bottom = 48.dp),
@@ -1814,18 +1824,12 @@ private fun SettingsScreen(vm: AppModel) {
                         !status.plugged -> "No movies folder"
                         status.matching > 0 -> "${status.films} films · finding ${status.matching}…"
                         else -> "${status.films} films"
-                    }
+                    },
+                    help = "Snug only reads ${vm.driveStatus.folder.ifBlank { "the Movies folder" }} on the drive. Press OK to scan it again."
                 ) { vm.rescanDrive() }
             }
             item {
-                SettingRow("Movies folder", vm.driveStatus.folder.ifBlank { "Found by itself" }.substringAfterLast('/'), opens = true) { pickFolder = true }
-            }
-            item {
-                Text(
-                    "Snug only reads ${vm.driveStatus.folder.ifBlank { "the Movies folder" }} on the drive. Press Movie drive to scan it again.",
-                    style = TvType.small,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
+                SettingRow("Movies folder", vm.driveStatus.folder.ifBlank { "Found by itself" }.substringAfterLast('/'), opens = true, help = "Where your films are on the drive. Snug looks for a Movies folder by itself until you choose one.") { pickFolder = true }
             }
             item {
                 val status = vm.driveStatus
@@ -1836,17 +1840,11 @@ private fun SettingsScreen(vm: AppModel) {
                         status.keyRejected -> "Not accepted"
                         else -> "Set"
                     },
-                    opens = true
+                    opens = true,
+                    help = "Posters, plots and cast come from themoviedb.org. A free API key from its Settings → API page goes here."
                 ) { askTmdb = true }
             }
-            item {
-                Text(
-                    "Posters, plots and cast come from themoviedb.org. A free API key from its Settings → API page goes here.",
-                    style = TvType.small,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
-            }
-            item { SettingRow("Use Jellyfin instead", vm.store.server.substringAfter("://").ifBlank { "Choose a server" }, opens = true) { vm.leaveDrive() } }
+            item { SettingRow("Use Jellyfin instead", vm.store.server.substringAfter("://").ifBlank { "Choose a server" }, opens = true, help = "Plays from your Jellyfin server. The drive's library is kept for coming back.") { vm.leaveDrive() } }
             item { Text("Snug ${BuildConfig.VERSION_NAME} · ${BuildConfig.APPLICATION_ID}", style = TvType.small, modifier = Modifier.padding(top = 12.dp, start = 4.dp)) }
             return@LazyColumn
         }
