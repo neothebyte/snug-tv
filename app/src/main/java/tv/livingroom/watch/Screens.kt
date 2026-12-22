@@ -237,7 +237,8 @@ private fun Rail(vm: AppModel, onFocus: (Boolean) -> Unit) {
             .focusProperties { enter = { requesters[selectedIndex] } }
             .focusGroup()
             .clip(RoundedCornerShape(24.dp))
-            .background(Color(0xEB181A21))
+            // Solid, so the Home button underneath doesn't show through the menu's title.
+            .background(Color(0xFF181A21))
             .border(1.dp, Line, RoundedCornerShape(24.dp))
             .padding(horizontal = if (expanded) 10.dp else 0.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
