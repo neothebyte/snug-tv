@@ -90,6 +90,9 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.layout.imePadding
 import tv.livingroom.ui.FocusScale
 import tv.livingroom.ui.Motion
 import tv.livingroom.ui.drawFocusGlow
@@ -381,10 +384,25 @@ fun HomeScreen(
     }
 }
 
+/**
+ * A panel over the home screen, which is darkened edge to edge. The panel sits in the space above the
+ * on-screen keyboard while that is open.
+ */
+@Composable
+internal fun ScrimDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        (LocalView.current.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).imePadding().padding(16.dp),
+            contentAlignment = Alignment.Center
+        ) { content() }
+    }
+}
+
 /** A short list to pick from, in a panel over the home screen. */
 @Composable
 private fun ChoiceDialog(title: String, choices: List<String>, note: String = "", onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    ScrimDialog(onDismiss) {
         val first = remember { FocusRequester() }
         LaunchedEffect(Unit) {
             withFrameNanos { }
