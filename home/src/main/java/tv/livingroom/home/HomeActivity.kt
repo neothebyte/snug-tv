@@ -44,6 +44,8 @@ class HomeActivity : ComponentActivity() {
     private var weatherAt = 0L
     private var camera by mutableStateOf<Camera?>(null)
     private var cameraAt = 0L
+    /** Turned off from the camera tile's options; the box then doesn't look for go2rtc or play anything. */
+    private var cameraOff by mutableStateOf(false)
     /** The home screen is in front; the camera only plays then. */
     private var onScreen by mutableStateOf(false)
 
@@ -78,7 +80,7 @@ class HomeActivity : ComponentActivity() {
                 apps = apps,
                 shelf = shelf,
                 weather = weather,
-                camera = camera,
+                camera = if (cameraOff) null else camera,
                 cameraOnScreen = onScreen,
                 resetSignal = resetSignal,
                 network = network,
@@ -93,6 +95,12 @@ class HomeActivity : ComponentActivity() {
                 },
                 onUnhide = { pkg ->
                     store.unhide(pkg)
+                    if (pkg == CAMERA_KEY) cameraOff = false
+                    reloadApps()
+                },
+                onCameraOff = {
+                    store.hide(CAMERA_KEY)
+                    cameraOff = true
                     reloadApps()
                 },
                 onAppInfo = { app -> store.openAppInfo(app.key) }
@@ -129,12 +137,17 @@ class HomeActivity : ComponentActivity() {
             }
         }
         camera = CameraSource.cached(applicationContext)
+        cameraOff = store.cameraOff()
         // go2rtc on the home network, looked for again now and then in case cameras were added or renamed.
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     val wait = CAMERA_EVERY - (System.currentTimeMillis() - cameraAt)
                     if (wait > 0) delay(wait)
+                    if (cameraOff) {
+                        delay(60_000)
+                        continue
+                    }
                     withContext(Dispatchers.IO) { CameraSource.find(applicationContext) }?.let { camera = it }
                     cameraAt = System.currentTimeMillis()
                 }

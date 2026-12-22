@@ -127,12 +127,14 @@ fun HomeScreen(
     onReorder: (List<TvApp>) -> Unit,
     onHide: (TvApp) -> Unit,
     onUnhide: (String) -> Unit,
+    onCameraOff: () -> Unit,
     onAppInfo: (TvApp) -> Unit
 ) {
     // Long-pressing OK on a tile offers Move, Hide and App info; the Hidden apps tile lists what's hidden.
     var options by remember { mutableStateOf<TvApp?>(null) }
     var showHidden by remember { mutableStateOf(false) }
     var cameraOpen by remember { mutableStateOf(false) }
+    var cameraOptions by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("home", android.content.Context.MODE_PRIVATE) }
     var hintSeen by remember { mutableStateOf(prefs.getBoolean("optionsHintSeen", false)) }
@@ -228,7 +230,8 @@ fun HomeScreen(
                         // Only while the shelf is showing and nothing covers it.
                         play = cameraOnScreen && !ambient && !cameraOpen && (focusedRow == 0 || onShelf),
                         modifier = Modifier.align(Alignment.TopEnd).padding(top = SafeY + 56.dp).width(CameraWidth),
-                        onOpen = { cameraOpen = true }
+                        onOpen = { cameraOpen = true },
+                        onOptions = { cameraOptions = true }
                     )
                 }
             }
@@ -321,6 +324,21 @@ fun HomeScreen(
 
     if (cameraOpen && camera != null) {
         CameraFullScreen(camera, onClose = { cameraOpen = false })
+    }
+    if (cameraOptions && camera != null) {
+        ChoiceDialog(
+            title = camera.name,
+            note = "Turned off, it waits in Hidden apps until you put it back.",
+            choices = listOf("Turn off camera", "Cancel"),
+            onDismiss = { cameraOptions = false }
+        ) { choice ->
+            cameraOptions = false
+            if (choice == "Turn off camera") {
+                onCameraOff()
+                // The tile that had focus is gone: give it to the first app.
+                order.firstOrNull()?.let { first -> runCatching { requester(first.key).requestFocus() } }
+            }
+        }
     }
     options?.let { app ->
         ChoiceDialog(

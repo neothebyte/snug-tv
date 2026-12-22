@@ -209,7 +209,7 @@ The app was called Living Room until version 1.8.1. The couch logo's sources are
 
 <p align="center"><img src="docs/snug-home.jpg" alt="Snug Home on the TV, with the weather and time in the corner and the apps in rows of five" width="720"></p>
 
-`home/` is a second, optional app (version 0.4.1): a simple home screen for the box in the style of Apple TV.
+`home/` is a second, optional app (version 0.4.2): a simple home screen for the box in the style of Apple TV.
 
 - The apps sit in rows of five, and a top shelf above them shows what the focused app is. For Snug it shows what you were watching and what's new, read from Snug (`content://tv.livingroom.watch.shelf`, open only to apps signed with Snug's key), including films from Drive mode.
 - Hold OK on an app to move it, hide it or open its App info (while moving, OK keeps the new place and Back puts it back); hidden apps come back from the Hidden apps tile. The TV's own Settings is always the last tile, and only once, even on boxes that list their Settings app too.
@@ -229,6 +229,7 @@ Snug Home shows a camera that [go2rtc](https://github.com/AlexxIT/go2rtc) stream
 - There is nothing to set up on the TV. Snug Home looks for go2rtc on its usual port (1984) on the box's own network, then remembers where it found it. With no go2rtc on the network, there is no tile.
 - It shows the first stream in go2rtc's list, named after it: a stream called `living_room` shows as "Living room". If there is also a stream called `living_room_sd` (the camera's lighter, lower-resolution stream), the tile plays that one, which is easier on a small box.
 - The tile plays only while the home screen is showing. Select it and press OK to watch it full screen; Back closes it.
+- To turn the camera off, hold OK on its tile (or press Menu) and pick Turn off camera. It then waits in the Hidden apps tile, and picking it there turns it back on. While it's off, the box doesn't look for go2rtc or play anything.
 - It shows the picture only, without sound: many cameras (Xiaomi's among them) send Opus sound, which the player can't use.
 - The picture comes as MP4 over HTTP from go2rtc's API (`/api/stream.mp4`), not RTSP: Android's RTSP player can't read the H.265 some cameras send. H.265 and H.264 both work, and most TV boxes decode them in hardware.
 

@@ -70,22 +70,38 @@ private enum class CameraState { Connecting, Live, Offline }
 
 /**
  * The camera's picture, small, in the top right of the shelf: muted, and only playing while it's on screen.
- * OK opens it full screen.
+ * OK opens it full screen; holding OK (or Menu) offers to turn it off.
  */
 @Composable
-fun CameraTile(camera: Camera, play: Boolean, modifier: Modifier, onOpen: () -> Unit) {
+fun CameraTile(camera: Camera, play: Boolean, modifier: Modifier, onOpen: () -> Unit, onOptions: () -> Unit) {
     val (player, state) = rememberCameraPlayer(camera.tileUrl, play)
     var focused by remember { mutableStateOf(false) }
+    // OK held down: the release that ends a long press must not also open the camera.
+    var heldLong by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) FocusScale.Card else 1f, Motion.focus(), label = "camera")
     Box(
         modifier
             .aspectRatio(16f / 9f)
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->
-                if (e.nativeKeyEvent.keyCode in SELECT_KEYS) {
-                    if (e.type == KeyEventType.KeyUp) onOpen()
-                    true
-                } else false
+                val native = e.nativeKeyEvent
+                when (native.keyCode) {
+                    in SELECT_KEYS -> {
+                        if (e.type == KeyEventType.KeyDown && native.repeatCount == 0) heldLong = false
+                        if (e.type == KeyEventType.KeyDown && native.repeatCount > 0 && !heldLong) {
+                            heldLong = true
+                            onOptions()
+                        } else if (e.type == KeyEventType.KeyUp) {
+                            if (heldLong) heldLong = false else onOpen()
+                        }
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_MENU -> {
+                        if (e.type == KeyEventType.KeyUp) onOptions()
+                        true
+                    }
+                    else -> false
+                }
             }
             .focusable()
             .graphicsLayer { scaleX = scale; scaleY = scale }
