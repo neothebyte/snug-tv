@@ -90,6 +90,11 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import android.view.WindowManager
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.layout.imePadding
 import tv.livingroom.ui.FocusScale
 import tv.livingroom.ui.Motion
 import tv.livingroom.ui.drawFocusGlow
@@ -127,12 +132,16 @@ fun HomeScreen(
     onReorder: (List<TvApp>) -> Unit,
     onHide: (TvApp) -> Unit,
     onUnhide: (String) -> Unit,
+    onCameraOff: () -> Unit,
+    onCameraSignIn: suspend (String, String) -> Boolean,
     onAppInfo: (TvApp) -> Unit
 ) {
     // Long-pressing OK on a tile offers Move, Hide and App info; the Hidden apps tile lists what's hidden.
     var options by remember { mutableStateOf<TvApp?>(null) }
     var showHidden by remember { mutableStateOf(false) }
     var cameraOpen by remember { mutableStateOf(false) }
+    var cameraOptions by remember { mutableStateOf(false) }
+    var cameraSignIn by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("home", android.content.Context.MODE_PRIVATE) }
     var hintSeen by remember { mutableStateOf(prefs.getBoolean("optionsHintSeen", false)) }
@@ -228,7 +237,9 @@ fun HomeScreen(
                         // Only while the shelf is showing and nothing covers it.
                         play = cameraOnScreen && !ambient && !cameraOpen && (focusedRow == 0 || onShelf),
                         modifier = Modifier.align(Alignment.TopEnd).padding(top = SafeY + 56.dp).width(CameraWidth),
-                        onOpen = { cameraOpen = true }
+                        onOpen = { cameraOpen = true },
+                        onOptions = { cameraOptions = true },
+                        onSignIn = { cameraSignIn = true }
                     )
                 }
             }
@@ -322,6 +333,24 @@ fun HomeScreen(
     if (cameraOpen && camera != null) {
         CameraFullScreen(camera, onClose = { cameraOpen = false })
     }
+    if (cameraSignIn) {
+        CameraSignIn(onSignIn = onCameraSignIn, onDismiss = { cameraSignIn = false })
+    }
+    if (cameraOptions && camera != null) {
+        ChoiceDialog(
+            title = camera.name,
+            note = "Turned off, it waits in Hidden apps until you put it back.",
+            choices = listOf("Turn off camera", "Cancel"),
+            onDismiss = { cameraOptions = false }
+        ) { choice ->
+            cameraOptions = false
+            if (choice == "Turn off camera") {
+                onCameraOff()
+                // The tile that had focus is gone: give it to the first app.
+                order.firstOrNull()?.let { first -> runCatching { requester(first.key).requestFocus() } }
+            }
+        }
+    }
     options?.let { app ->
         ChoiceDialog(
             title = app.label,
@@ -357,10 +386,32 @@ fun HomeScreen(
     }
 }
 
+/**
+ * A panel over the home screen, which is darkened edge to edge. The panel sits in the space above the
+ * on-screen keyboard while that is open.
+ */
+@Composable
+internal fun ScrimDialog(onDismiss: () -> Unit, alignment: Alignment = Alignment.Center, content: @Composable () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            // The whole screen, so the scrim covers every tile, and smaller while the keyboard is open.
+            window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+            window?.setDimAmount(0f)
+            @Suppress("DEPRECATION")
+            window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        Box(
+            Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.72f)).imePadding().padding(16.dp),
+            contentAlignment = alignment
+        ) { content() }
+    }
+}
+
 /** A short list to pick from, in a panel over the home screen. */
 @Composable
 private fun ChoiceDialog(title: String, choices: List<String>, note: String = "", onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    ScrimDialog(onDismiss) {
         val first = remember { FocusRequester() }
         LaunchedEffect(Unit) {
             withFrameNanos { }
@@ -371,7 +422,7 @@ private fun ChoiceDialog(title: String, choices: List<String>, note: String = ""
                 .width(340.dp)
                 .heightIn(max = 440.dp)
                 .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xF2181A21))
+                .background(Color(0xFF181A21))
                 .border(1.dp, Line, RoundedCornerShape(22.dp))
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -390,7 +441,7 @@ private fun ChoiceDialog(title: String, choices: List<String>, note: String = ""
 }
 
 @Composable
-private fun ChoiceRow(label: String, requester: FocusRequester?, onClick: () -> Unit) {
+internal fun ChoiceRow(label: String, requester: FocusRequester?, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     // Only a press that started here counts: the release of the long press that opened the list must not pick.
     var pressed by remember { mutableStateOf(false) }

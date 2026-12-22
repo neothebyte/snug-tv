@@ -31,6 +31,8 @@ data class TvApp(
 const val SNUG = "tv.livingroom.watch"
 const val SETTINGS_KEY = "settings"
 const val HIDDEN_KEY = "hidden"
+/** The camera tile, turned off: kept with the hidden apps, so the Hidden apps tile brings it back. */
+const val CAMERA_KEY = "camera"
 
 /** Apps that go first the very first time, before the order has ever been changed. */
 private val PREFERRED = listOf(
@@ -167,8 +169,15 @@ class AppStore(private val context: Context) {
 
     /** Hidden apps with their names, for the list that brings them back. */
     fun hiddenApps(): List<Pair<String, String>> =
-        hidden().map { pkg -> pkg to runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg) }
+        hidden().map { pkg ->
+            pkg to if (pkg == CAMERA_KEY) cameraLabel()
+            else runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+        }
             .sortedBy { it.second.lowercase() }
+
+    fun cameraOff(): Boolean = CAMERA_KEY in hidden()
+
+    private fun cameraLabel() = CameraSource.cached(context)?.name?.let { "$it camera" } ?: "Camera"
 
     /** When [pkg] was last opened from here, or 0. Shown on the shelf of apps that don't offer one. */
     fun lastOpened(pkg: String): Long = prefs.getLong("opened:$pkg", 0L)

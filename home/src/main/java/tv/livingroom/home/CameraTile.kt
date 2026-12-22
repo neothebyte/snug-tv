@@ -56,6 +56,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import kotlinx.coroutines.delay
 import tv.livingroom.ui.FocusScale
@@ -66,26 +67,55 @@ private val CameraShape = RoundedCornerShape(10.dp)
 private val LiveRed = Color(0xFFFF5A52)
 private const val STALL_MS = 3_000L
 
-private enum class CameraState { Connecting, Live, Offline }
+private enum class CameraState { Connecting, Live, Offline, Locked }
 
 /**
  * The camera's picture, small, in the top right of the shelf: muted, and only playing while it's on screen.
- * OK opens it full screen.
+ * OK opens it full screen; holding OK (or Menu) offers to turn it off. When go2rtc wants a password the box
+ * doesn't have, OK asks for it instead.
  */
 @Composable
-fun CameraTile(camera: Camera, play: Boolean, modifier: Modifier, onOpen: () -> Unit) {
-    val (player, state) = rememberCameraPlayer(camera.tileUrl, play)
+fun CameraTile(
+    camera: Camera,
+    play: Boolean,
+    modifier: Modifier,
+    onOpen: () -> Unit,
+    onOptions: () -> Unit,
+    onSignIn: () -> Unit
+) {
+    val (player, state) = rememberCameraPlayer(camera.tileUrl, camera.auth, play && !camera.locked)
+    val locked = camera.locked || state == CameraState.Locked
     var focused by remember { mutableStateOf(false) }
+    // OK held down: the release that ends a long press must not also open the camera.
+    var heldLong by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) FocusScale.Card else 1f, Motion.focus(), label = "camera")
     Box(
         modifier
             .aspectRatio(16f / 9f)
             .onFocusChanged { focused = it.isFocused }
             .onPreviewKeyEvent { e ->
-                if (e.nativeKeyEvent.keyCode in SELECT_KEYS) {
-                    if (e.type == KeyEventType.KeyUp) onOpen()
-                    true
-                } else false
+                val native = e.nativeKeyEvent
+                when (native.keyCode) {
+                    in SELECT_KEYS -> {
+                        if (e.type == KeyEventType.KeyDown && native.repeatCount == 0) heldLong = false
+                        if (e.type == KeyEventType.KeyDown && native.repeatCount > 0 && !heldLong) {
+                            heldLong = true
+                            onOptions()
+                        } else if (e.type == KeyEventType.KeyUp) {
+                            when {
+                                heldLong -> heldLong = false
+                                locked -> onSignIn()
+                                else -> onOpen()
+                            }
+                        }
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_MENU -> {
+                        if (e.type == KeyEventType.KeyUp) onOptions()
+                        true
+                    }
+                    else -> false
+                }
             }
             .focusable()
             .graphicsLayer { scaleX = scale; scaleY = scale }
@@ -100,7 +130,7 @@ fun CameraTile(camera: Camera, play: Boolean, modifier: Modifier, onOpen: () -> 
             update = { player?.setVideoTextureView(it) },
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (state == CameraState.Live) 1f else 0f }
         )
-        CameraStatus(state, Modifier.align(Alignment.Center))
+        CameraStatus(if (locked) CameraState.Locked else state, Modifier.align(Alignment.Center))
         CameraLabel(camera.name, state == CameraState.Live, Modifier.align(Alignment.TopStart).padding(7.dp))
     }
 }
@@ -112,7 +142,7 @@ fun CameraFullScreen(camera: Camera, onClose: () -> Unit) {
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        val (player, state) = rememberCameraPlayer(camera.fullUrl, play = true)
+        val (player, state) = rememberCameraPlayer(camera.fullUrl, camera.auth, play = true)
         var showHint by remember { mutableStateOf(true) }
         LaunchedEffect(Unit) {
             delay(4_000)
@@ -167,6 +197,7 @@ private fun CameraStatus(state: CameraState, modifier: Modifier) {
     val words = when (state) {
         CameraState.Connecting -> "Connecting…"
         CameraState.Offline -> "Camera offline"
+        CameraState.Locked -> "Password needed · press OK"
         CameraState.Live -> return
     }
     BasicText(words, style = HomeType.hint, modifier = modifier)
@@ -179,14 +210,14 @@ private fun CameraStatus(state: CameraState, modifier: Modifier) {
  */
 @OptIn(UnstableApi::class)
 @Composable
-private fun rememberCameraPlayer(url: String, play: Boolean): Pair<ExoPlayer?, CameraState> {
+private fun rememberCameraPlayer(url: String, auth: String?, play: Boolean): Pair<ExoPlayer?, CameraState> {
     val context = LocalContext.current
     var state by remember(url) { mutableStateOf(CameraState.Connecting) }
     var attempt by remember(url) { mutableIntStateOf(0) }
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
     var stalled by remember(url) { mutableStateOf(false) }
 
-    DisposableEffect(url, play, attempt) {
+    DisposableEffect(url, auth, play, attempt) {
         if (!play) return@DisposableEffect onDispose { }
         // Reopening a stalled stream keeps showing the last picture rather than flashing "Connecting…".
         if (state != CameraState.Live) state = CameraState.Connecting
@@ -206,11 +237,15 @@ private fun rememberCameraPlayer(url: String, play: Boolean): Pair<ExoPlayer?, C
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                state = CameraState.Offline
+                // A password set or changed on go2rtc since: no point trying again with the same one.
+                val refused = generateSequence<Throwable>(error) { it.cause }
+                    .any { it is HttpDataSource.InvalidResponseCodeException && it.responseCode == 401 }
+                state = if (refused) CameraState.Locked else CameraState.Offline
             }
         })
         // go2rtc's endless fragmented MP4: one long HTTP response, read as it arrives.
         val http = DefaultHttpDataSource.Factory().setConnectTimeoutMs(5_000).setReadTimeoutMs(10_000)
+        if (auth != null) http.setDefaultRequestProperties(mapOf("Authorization" to auth))
         exo.setMediaSource(ProgressiveMediaSource.Factory(http).createMediaSource(MediaItem.fromUri(url)))
         exo.playWhenReady = true
         exo.prepare()

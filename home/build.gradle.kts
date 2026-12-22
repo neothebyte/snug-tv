@@ -12,8 +12,8 @@ android {
         applicationId = "tv.livingroom.home"
         minSdk = 24
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.4.1"
+        versionCode = 7
+        versionName = "0.4.2"
     }
 
     // Signed with the same release key as Snug, so the two can share the top shelf.
@@ -68,4 +68,6 @@ dependencies {
     // The camera tile: go2rtc's MP4 streams.
     implementation("androidx.media3:media3-exoplayer:1.6.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // The QR code for signing in to the camera from a phone.
+    implementation("com.google.zxing:core:3.5.3")
 }
