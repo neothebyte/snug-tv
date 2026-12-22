@@ -128,6 +128,7 @@ fun HomeScreen(
     onHide: (TvApp) -> Unit,
     onUnhide: (String) -> Unit,
     onCameraOff: () -> Unit,
+    onCameraSignIn: suspend (String, String) -> Boolean,
     onAppInfo: (TvApp) -> Unit
 ) {
     // Long-pressing OK on a tile offers Move, Hide and App info; the Hidden apps tile lists what's hidden.
@@ -135,6 +136,7 @@ fun HomeScreen(
     var showHidden by remember { mutableStateOf(false) }
     var cameraOpen by remember { mutableStateOf(false) }
     var cameraOptions by remember { mutableStateOf(false) }
+    var cameraSignIn by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("home", android.content.Context.MODE_PRIVATE) }
     var hintSeen by remember { mutableStateOf(prefs.getBoolean("optionsHintSeen", false)) }
@@ -231,7 +233,8 @@ fun HomeScreen(
                         play = cameraOnScreen && !ambient && !cameraOpen && (focusedRow == 0 || onShelf),
                         modifier = Modifier.align(Alignment.TopEnd).padding(top = SafeY + 56.dp).width(CameraWidth),
                         onOpen = { cameraOpen = true },
-                        onOptions = { cameraOptions = true }
+                        onOptions = { cameraOptions = true },
+                        onSignIn = { cameraSignIn = true }
                     )
                 }
             }
@@ -325,6 +328,9 @@ fun HomeScreen(
     if (cameraOpen && camera != null) {
         CameraFullScreen(camera, onClose = { cameraOpen = false })
     }
+    if (cameraSignIn) {
+        CameraSignIn(onSignIn = onCameraSignIn, onDismiss = { cameraSignIn = false })
+    }
     if (cameraOptions && camera != null) {
         ChoiceDialog(
             title = camera.name,
@@ -408,7 +414,7 @@ private fun ChoiceDialog(title: String, choices: List<String>, note: String = ""
 }
 
 @Composable
-private fun ChoiceRow(label: String, requester: FocusRequester?, onClick: () -> Unit) {
+internal fun ChoiceRow(label: String, requester: FocusRequester?, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     // Only a press that started here counts: the release of the long press that opened the list must not pick.
     var pressed by remember { mutableStateOf(false) }

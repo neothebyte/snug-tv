@@ -98,6 +98,11 @@ class HomeActivity : ComponentActivity() {
                     if (pkg == CAMERA_KEY) cameraOff = false
                     reloadApps()
                 },
+                onCameraSignIn = { user, password ->
+                    val found = withContext(Dispatchers.IO) { CameraSource.signIn(applicationContext, user, password) }
+                    if (found != null) camera = found
+                    found != null
+                },
                 onCameraOff = {
                     store.hide(CAMERA_KEY)
                     cameraOff = true
@@ -148,7 +153,10 @@ class HomeActivity : ComponentActivity() {
                         delay(60_000)
                         continue
                     }
-                    withContext(Dispatchers.IO) { CameraSource.find(applicationContext) }?.let { camera = it }
+                    withContext(Dispatchers.IO) { CameraSource.find(applicationContext) }?.let { found ->
+                        // A go2rtc that now wants a password keeps the last camera's name on the tile.
+                        camera = if (found.locked) (camera ?: found).copy(locked = true) else found
+                    }
                     cameraAt = System.currentTimeMillis()
                 }
             }
