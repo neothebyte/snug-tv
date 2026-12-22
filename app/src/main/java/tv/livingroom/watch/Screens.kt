@@ -620,7 +620,7 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
     }
     val focusManager = LocalFocusManager.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val heroHeight = maxHeight * HERO_SHARE
+        val heroHeight = maxHeight * HERO_SHARE - RowsTop
         // Read only while measuring, so folding the picture away re-measures this box each frame
         // instead of recomposing the whole of Home.
         val height = animateDpAsState(if (heroFocused) heroHeight else 0.dp, Motion.slide(), label = "hero")
@@ -683,12 +683,13 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
                 }
             }
             val rowSpec = LocalBringIntoViewSpec.current
-            val headroom = with(LocalDensity.current) { 30.dp.toPx() }
+            // Above a focused card: the gap at the top of the screen, the row's name (21sp and 2dp) and the row's own 10dp.
+            val headroom = with(LocalDensity.current) { (RowsTop + 12.dp).toPx() + TvType.title.lineHeight.toPx() }
             val shelfSpec = remember(headroom) { ShelfTop(headroom) }
             CompositionLocalProvider(LocalBringIntoViewSpec provides shelfSpec) {
                 LazyColumn(
                     state = rows,
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 48.dp),
+                    contentPadding = PaddingValues(top = RowsTop, bottom = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .fillMaxSize()
@@ -768,6 +769,8 @@ private const val HERO_PAGE_MS = 9_000L
 
 /** How much of the screen the big picture's words get before the first row peeks in. */
 private const val HERO_SHARE = 0.76f
+/** Space over the first row's name, so it's clear of the screen's edge once the big picture has folded away. */
+private val RowsTop = 18.dp
 
 /** The films the top of Home pages through: the main one, then others being watched or new, five at most. */
 private fun heroPages(feed: HomeFeed, hero: Movie): List<Movie> {
@@ -882,7 +885,7 @@ private fun EmptyLibrary(vm: AppModel) {
         if (vm.busy) {
             // The shape of Home, so nothing jumps when the library arrives. Only the very first start
             // shows this: after that the last Home is kept on disk and shows at once.
-            Column(Modifier.fillMaxWidth().fillMaxHeight(HERO_SHARE).padding(bottom = 34.dp), verticalArrangement = Arrangement.Bottom) {
+            Column(Modifier.fillMaxWidth().fillMaxHeight(HERO_SHARE).padding(bottom = 34.dp + RowsTop), verticalArrangement = Arrangement.Bottom) {
                 Blank(320.dp, 34.dp)
                 Spacer(Modifier.height(12.dp))
                 Blank(220.dp, 14.dp)
