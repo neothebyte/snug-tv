@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.storage.StorageManager
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
@@ -153,7 +154,8 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
             }
         }
         publish()
-        if (found != null) match()
+        // Also with the drive out: the library still shows then, and the details come from the internet.
+        match()
     }
 
     /**
@@ -267,17 +269,24 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
             try {
                 val todo = synchronized(lock) { films.filter { needsMeta(it) } + films.filter { needsPhotos(it) } }
                 if (todo.isEmpty()) return@launch
+                Log.i("Snug", "Looking up ${todo.size} films on TMDB")
                 publish()
                 var since = 0
+                var found = 0
                 for (batch in todo.chunked(4)) {
                     val newFilms = synchronized(lock) { batch.any { needsMeta(it) } }
                     val results = coroutineScope {
                         batch.map { film -> async { film to runCatching { lookUp(film) } } }.awaitAll()
                     }
+                    results.firstNotNullOfOrNull { it.second.exceptionOrNull() }?.let {
+                        // Only the kind of failure: the message can hold the address, and with it the key.
+                        Log.w("Snug", "TMDB lookup failed: ${it.javaClass.simpleName}")
+                    }
                     if (results.any { it.second.exceptionOrNull() is TmdbKeyException }) {
                         keyRejected = true
                         break
                     }
+                    found += results.count { it.second.isSuccess }
                     synchronized(lock) {
                         for ((film, result) in results) {
                             // A network failure is tried again next time; only "no match" is remembered.
@@ -294,8 +303,11 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
                     }
                     publish()
                 }
-                saveMap(META, meta)
-                changes.value++
+                // Nothing arrived (no internet, say): reloading the screens would only start this again at once.
+                if (found > 0) {
+                    saveMap(META, meta)
+                    changes.value++
+                }
             } finally {
                 matchingNow.set(false)
                 publish()
@@ -488,7 +500,9 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
                 else -> "w780"
             }
         }
-        return "https://image.tmdb.org/t/p/$size${tag.removePrefix("tmdb:")}"
+        // Some logos are listed as SVG, which Android can't draw; TMDB has each of those as a PNG too.
+        val path = tag.removePrefix("tmdb:").replace(Regex("\\.svg$"), ".png")
+        return "https://image.tmdb.org/t/p/$size$path"
     }
 
     override fun trickplaySheetUrl(itemId: String, info: TrickplayInfo, sheet: Int): String = ""

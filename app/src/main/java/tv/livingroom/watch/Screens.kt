@@ -92,6 +92,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import kotlin.math.roundToInt
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.focus.FocusDirection
@@ -202,6 +209,9 @@ private fun Rail(vm: AppModel, onFocus: (Boolean) -> Unit) {
     val width by animateDpAsState(if (expanded) RailExpanded else RailCollapsed, Motion.slide(), label = "rail")
     val shown by animateFloatAsState(if (expanded) 1f else 0f, Motion.fade(), label = "railFade")
     val section = vm.section()
+    // Back closes the open menu and nothing else, as Right does.
+    val focusManager = LocalFocusManager.current
+    BackHandler(enabled = expanded) { focusManager.moveFocus(FocusDirection.Right) }
     val entries = listOfNotNull(
         Triple(Screen.Search, "Search", R.drawable.ic_search),
         Triple(Screen.Home, "Home", R.drawable.ic_home),
@@ -584,6 +594,12 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
         vm.homeInRows = !heroFocused
         if (heroFocused) vm.featuredId = current.id
     }
+    // The big picture always has the first row under it, also when focus came back by way of the menu
+    // or a row was added above the ones already there.
+    val rows = vm.listState("home")
+    LaunchedEffect(heroFocused, feed) {
+        if (heroFocused) rows.scrollToItem(0)
+    }
     var playFocused by remember { mutableStateOf(false) }
     // Moves on by itself only while Play has focus, and only after a full quiet spell since the last
     // key press, so the film never changes under someone who is about to press something.
@@ -650,7 +666,7 @@ private fun HomeScreen(vm: AppModel, play: (String, Boolean) -> Unit) {
             val shelfSpec = remember(headroom) { ShelfTop(headroom) }
             CompositionLocalProvider(LocalBringIntoViewSpec provides shelfSpec) {
                 LazyColumn(
-                    state = vm.listState("home"),
+                    state = rows,
                     contentPadding = PaddingValues(top = 6.dp, bottom = 48.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
@@ -1061,7 +1077,11 @@ private fun SearchScreen(vm: AppModel) {
                         Kicker("Recent searches", Modifier.padding(top = 24.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             vm.recentSearches.forEach { recent ->
-                                TvButton(recent, icon = R.drawable.ic_search) { vm.type(recent) }
+                                TvButton(recent, icon = R.drawable.ic_search) {
+                                    // This button goes away with the list, and focus would fall into the menu.
+                                    runCatching { firstKey.requestFocus() }
+                                    vm.type(recent)
+                                }
                             }
                         }
                     }
@@ -1245,21 +1265,51 @@ private fun DetailScreen(vm: AppModel, id: String, play: (String, Boolean) -> Un
             movie.people.filter { it.type == "Actor" }.take(14) +
             movie.people.filter { it.type == "Writer" }.take(3)
     }
-    CompositionLocalProvider(LocalBringIntoViewSpec provides MinimalScroll) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberMinimalScroll()) {
         DetailBody(vm, movie, restore, playFocus, similar, crew, play)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
-private val MinimalScroll = object : BringIntoViewSpec {
+private class MinimalScroll(private val margin: Float) : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
         val trailing = offset + size
         return when {
-            offset >= 0f && trailing <= containerSize -> 0f
             size > containerSize || offset < 0f -> offset
-            else -> trailing - containerSize
+            trailing + margin <= containerSize -> 0f
+            // Clear of the edge, where a TV may cut the picture, but never past the item's own start.
+            else -> minOf(trailing + margin - containerSize, offset)
         }
     }
+}
+
+/**
+ * For the buttons under a page's title: when they get focus the page goes back to its top, so the title
+ * shows again. Not when the title and text are so tall that the buttons would end up off the screen.
+ */
+@Composable
+private fun Modifier.showsPageTop(list: LazyListState): Modifier {
+    val scope = rememberCoroutineScope()
+    val bottom = remember { mutableIntStateOf(0) }
+    val margin = with(LocalDensity.current) { 48.dp.roundToPx() }
+    return onPlaced { bottom.intValue = (it.positionInParent().y + it.size.height).roundToInt() }
+        .onFocusChanged { focus ->
+            if (!focus.hasFocus) return@onFocusChanged
+            val info = list.layoutInfo
+            val fits = info.beforeContentPadding + bottom.intValue + margin <= info.viewportSize.height
+            if (!fits || (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0)) return@onFocusChanged
+            scope.launch {
+                // After the focus change has made its own, smaller scroll.
+                withFrameNanos { }
+                list.animateScrollToItem(0)
+            }
+        }
+}
+
+@Composable
+private fun rememberMinimalScroll(): MinimalScroll {
+    val margin = with(LocalDensity.current) { 48.dp.toPx() }
+    return remember(margin) { MinimalScroll(margin) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1313,7 +1363,7 @@ private fun DetailBody(
                 // One amber pill for the main thing, round buttons for the rest; the focused round
                 // button's name shows under it, so they stay small without being a guessing game.
                 Row(
-                    Modifier.focusRestorer().focusGroup(),
+                    Modifier.showsPageTop(vm.listState(vm.screen.key)).focusRestorer().focusGroup(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1492,7 +1542,7 @@ private fun SeriesScreen(vm: AppModel, screen: Screen.Series, play: (String, Boo
     val series = view.series
     val episodes = view.selected?.let { view.episodes[it] }
     ThemeMusic(vm, series.id)
-    CompositionLocalProvider(LocalBringIntoViewSpec provides MinimalScroll) {
+    CompositionLocalProvider(LocalBringIntoViewSpec provides rememberMinimalScroll()) {
         LazyColumn(
             state = vm.listState(screen.key),
             contentPadding = PaddingValues(top = 72.dp, bottom = 48.dp),
@@ -1521,7 +1571,7 @@ private fun SeriesScreen(vm: AppModel, screen: Screen.Series, play: (String, Boo
                     }
                     Spacer(Modifier.height(18.dp))
                     Row(
-                        Modifier.focusRestorer().focusGroup(),
+                        Modifier.showsPageTop(vm.listState(screen.key)).focusRestorer().focusGroup(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1814,18 +1864,12 @@ private fun SettingsScreen(vm: AppModel) {
                         !status.plugged -> "No movies folder"
                         status.matching > 0 -> "${status.films} films · finding ${status.matching}…"
                         else -> "${status.films} films"
-                    }
+                    },
+                    help = "Snug only reads ${vm.driveStatus.folder.ifBlank { "the Movies folder" }} on the drive. Press OK to scan it again."
                 ) { vm.rescanDrive() }
             }
             item {
-                SettingRow("Movies folder", vm.driveStatus.folder.ifBlank { "Found by itself" }.substringAfterLast('/'), opens = true) { pickFolder = true }
-            }
-            item {
-                Text(
-                    "Snug only reads ${vm.driveStatus.folder.ifBlank { "the Movies folder" }} on the drive. Press Movie drive to scan it again.",
-                    style = TvType.small,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
+                SettingRow("Movies folder", vm.driveStatus.folder.ifBlank { "Found by itself" }.substringAfterLast('/'), opens = true, help = "Where your films are on the drive. Snug looks for a Movies folder by itself until you choose one.") { pickFolder = true }
             }
             item {
                 val status = vm.driveStatus
@@ -1836,17 +1880,11 @@ private fun SettingsScreen(vm: AppModel) {
                         status.keyRejected -> "Not accepted"
                         else -> "Set"
                     },
-                    opens = true
+                    opens = true,
+                    help = "Posters, plots and cast come from themoviedb.org. A free API key from its Settings → API page goes here."
                 ) { askTmdb = true }
             }
-            item {
-                Text(
-                    "Posters, plots and cast come from themoviedb.org. A free API key from its Settings → API page goes here.",
-                    style = TvType.small,
-                    modifier = Modifier.padding(start = 4.dp)
-                )
-            }
-            item { SettingRow("Use Jellyfin instead", vm.store.server.substringAfter("://").ifBlank { "Choose a server" }, opens = true) { vm.leaveDrive() } }
+            item { SettingRow("Use Jellyfin instead", vm.store.server.substringAfter("://").ifBlank { "Choose a server" }, opens = true, help = "Plays from your Jellyfin server. The drive's library is kept for coming back.") { vm.leaveDrive() } }
             item { Text("Snug ${BuildConfig.VERSION_NAME} · ${BuildConfig.APPLICATION_ID}", style = TvType.small, modifier = Modifier.padding(top = 12.dp, start = 4.dp)) }
             return@LazyColumn
         }
