@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.storage.StorageManager
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
@@ -268,6 +269,7 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
             try {
                 val todo = synchronized(lock) { films.filter { needsMeta(it) } + films.filter { needsPhotos(it) } }
                 if (todo.isEmpty()) return@launch
+                Log.i("Snug", "Looking up ${todo.size} films on TMDB")
                 publish()
                 var since = 0
                 var found = 0
@@ -275,6 +277,10 @@ class DriveLibrary(private val context: Context, http: OkHttpClient) : Library {
                     val newFilms = synchronized(lock) { batch.any { needsMeta(it) } }
                     val results = coroutineScope {
                         batch.map { film -> async { film to runCatching { lookUp(film) } } }.awaitAll()
+                    }
+                    results.firstNotNullOfOrNull { it.second.exceptionOrNull() }?.let {
+                        // Only the kind of failure: the message can hold the address, and with it the key.
+                        Log.w("Snug", "TMDB lookup failed: ${it.javaClass.simpleName}")
                     }
                     if (results.any { it.second.exceptionOrNull() is TmdbKeyException }) {
                         keyRejected = true

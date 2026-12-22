@@ -1,13 +1,20 @@
 package tv.livingroom.watch
 
 import android.app.Application
+import android.util.Log
 import coil.Coil
+import coil.EventListener
 import coil.ImageLoader
+import coil.request.ErrorResult
+import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 class LivingRoomApp : Application() {
@@ -34,6 +41,11 @@ class LivingRoomApp : Application() {
         http = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
+            // IPv4 addresses first: OkHttp tries them one by one, and on a home network whose IPv6 goes
+            // nowhere each dead address costs the whole connect timeout before the next is tried.
+            .dns(object : Dns {
+                override fun lookup(hostname: String): List<InetAddress> = Dns.SYSTEM.lookup(hostname).sortedBy { it is Inet6Address }
+            })
             .addInterceptor { chain ->
                 val token = store.token
                 // Only Jellyfin gets the token: TMDB's pictures and anything else go without it.
@@ -56,6 +68,12 @@ class LivingRoomApp : Application() {
                 // No fade by default: fading every poster in while a grid scrolls costs frames on
                 // weak TV boxes. The big backdrop still fades (see FullBackdrop).
                 .crossfade(false)
+                // A picture that doesn't load only leaves a blank card, so say why in the log.
+                .eventListener(object : EventListener {
+                    override fun onError(request: ImageRequest, result: ErrorResult) {
+                        Log.w("Snug", "No picture from ${request.data.toString().substringBefore('?')}: ${result.throwable}")
+                    }
+                })
                 .build()
         )
     }
