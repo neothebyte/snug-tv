@@ -193,7 +193,7 @@ home/src/main/java/tv/livingroom/home/
 
 ## License
 
-Snug and Snug Home are free software, released under the [GNU General Public License v3.0](LICENSE) (GPL-3.0). You may use, study, change and share them. If you share a changed version, or an app built from this code, you must release its source under the same license. They come with no warranty.
+Copyright (C) 2026 neothebyte. All rights reserved. The source code is private; only the APKs are shared, from [neothebyte/snug](https://github.com/neothebyte/snug/releases). Versions released before 2026-12-24 were published under GPL-3.0 and stay under it.
 
 Copyright (C) 2026 neothebyte
 
