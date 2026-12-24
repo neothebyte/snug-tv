@@ -193,7 +193,7 @@ home/src/main/java/tv/livingroom/home/
 
 ## License
 
-Copyright (C) 2026 neothebyte. All rights reserved. The source code is private; only the APKs are shared, from [neothebyte/snug](https://github.com/neothebyte/snug/releases). Versions released before 2026-12-24 were published under GPL-3.0 and stay under it.
+Copyright (C) 2026 neothebyte. All rights reserved. The source code is private; only the APKs are shared, from [neothebyte/snug](https://github.com/neothebyte/snug/releases).
 
 Copyright (C) 2026 neothebyte
 
