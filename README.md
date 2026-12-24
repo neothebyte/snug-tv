@@ -113,14 +113,14 @@ Good to know:
 
 ## Install
 
-Download `Snug-<version>.apk` (for example `Snug-1.15.1.apk`) from the [latest release](https://github.com/neothebyte/snug-tv/releases/latest), then sideload it:
+Download `Snug-<version>.apk` (for example `Snug-1.15.1.apk`) from the [latest release](https://github.com/neothebyte/snug/releases/latest), then sideload it:
 
 ```bash
 adb connect <tv-address>:5555
 adb install -r Snug-1.15.1.apk
 ```
 
-The optional [home screen](#snug-home) has its own releases, tagged `home-v<version>` (see [Snug Home releases](https://github.com/neothebyte/snug-tv/releases?q=home-v&expanded=true)).
+The optional [home screen](#snug-home) has its own releases, tagged `home-v<version>` (see [Snug Home releases](https://github.com/neothebyte/snug/releases?q=home-v&expanded=true)).
 
 To try a build before it is released, open a pull request's run under **Actions → Release** and download the `Snug-<version>` artifact (a zip with the APK inside; `SnugHome-<version>` is beside it). They are signed with the same release key as local builds, so they install over the app already on the television.
 
@@ -142,7 +142,7 @@ export ANDROID_HOME="$HOME/Library/Android/sdk"   # or your SDK path
 
 Snug is written to `app/build/outputs/apk/release/app-release.apk` and Snug Home to `home/build/outputs/apk/release/home-release.apk`.
 
-GitHub also builds both APKs for every push and pull request: open the run under **Actions → Release** and download the `Snug-<version>` and `SnugHome-<version>` artifacts. On `main`, the same workflow publishes each app as its own GitHub Release once its `versionName` changes: Snug as `v<version>` with `Snug-<version>.apk` (from `app/build.gradle.kts`), and Snug Home as `home-v<version>` with `SnugHome-<version>.apk` (from `home/build.gradle.kts`). Snug Home's releases are never marked latest, so the latest release is always Snug.
+GitHub also builds both APKs for every push and pull request: open the run under **Actions → Release** and download the `Snug-<version>` and `SnugHome-<version>` artifacts. On `main`, the same workflow publishes each app as its own GitHub Release in the public [neothebyte/snug](https://github.com/neothebyte/snug) repo, which holds only the APKs (it needs the `SNUG_RELEASES_TOKEN` secret, a fine-grained token for that repo with Contents: read and write) once its `versionName` changes: Snug as `v<version>` with `Snug-<version>.apk` (from `app/build.gradle.kts`), and Snug Home as `home-v<version>` with `SnugHome-<version>.apk` (from `home/build.gradle.kts`). Snug Home's releases are never marked latest, so the latest release is always Snug.
 
 Release builds are signed with the release key when these properties are set, in `~/.gradle/gradle.properties` locally or as environment variables:
 
@@ -226,7 +226,7 @@ The app was called Living Room until version 1.8.1. The couch logo's sources are
 
 Apart from the weather, the only things it loads are the shelf's pictures (from your Jellyfin server, or TMDB for Drive mode films) and, if you have one, your camera from your own network. It keeps no account and sends nothing about you anywhere.
 
-Install `SnugHome-<version>.apk` from the newest [Snug Home release](https://github.com/neothebyte/snug-tv/releases?q=home-v&expanded=true) (tagged `home-v<version>`). On Android TV, set it as the home screen in Settings → Apps → Default apps → Home app (or the TV asks the next time the Home button is pressed); to go back, pick the original launcher there again. Google TV boxes have no such setting: see [Make it the home screen](#sharing-snug-home-with-others) below.
+Install `SnugHome-<version>.apk` from the newest [Snug Home release](https://github.com/neothebyte/snug/releases?q=home-v&expanded=true) (tagged `home-v<version>`). On Android TV, set it as the home screen in Settings → Apps → Default apps → Home app (or the TV asks the next time the Home button is pressed); to go back, pick the original launcher there again. Google TV boxes have no such setting: see [Make it the home screen](#sharing-snug-home-with-others) below.
 
 ### Camera on the home screen
 
@@ -244,7 +244,7 @@ Snug Home shows a camera that [go2rtc](https://github.com/AlexxIT/go2rtc) stream
 
 Snug Home is not on the Play Store, so sharing it means handing out the APK. These are the notes for doing that.
 
-**Install.** Give people the `SnugHome-<version>.apk` from the newest [Snug Home release](https://github.com/neothebyte/snug-tv/releases?q=home-v&expanded=true). It must be the build signed with the release key: that is what lets it read Snug's top shelf, and what lets later versions install over it. Sideload it like Snug:
+**Install.** Give people the `SnugHome-<version>.apk` from the newest [Snug Home release](https://github.com/neothebyte/snug/releases?q=home-v&expanded=true). It must be the build signed with the release key: that is what lets it read Snug's top shelf, and what lets later versions install over it. Sideload it like Snug:
 
 ```bash
 adb connect <tv-address>:5555
