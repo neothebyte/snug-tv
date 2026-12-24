@@ -191,6 +191,12 @@ home/src/main/java/tv/livingroom/home/
   Theme.kt
 ```
 
+## License
+
+Snug and Snug Home are free software, released under the [GNU General Public License v3.0](LICENSE) (GPL-3.0). You may use, study, change and share them. If you share a changed version, or an app built from this code, you must release its source under the same license. They come with no warranty.
+
+Copyright (C) 2026 neothebyte
+
 ## Related
 
 - [Snug — Web](https://github.com/neothebyte/snug-web): the browser client for the same server.
